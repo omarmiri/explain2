@@ -1,0 +1,262 @@
+import { chat } from '@forge/llm';
+import { AUDIENCES, normaliseAudience } from './audiences';
+import { buildContext } from './context';
+import { humanDates } from './dates';
+
+/**
+ * Layers 2–4 — audience understanding, translation, grounding.
+ *
+ * The model must answer through a single tool call ("submit_translation"), which
+ * gives us structured JSON. Every claim carries source ids; the validator then
+ * checks those ids against what was actually retrieved.
+ */
+
+// Haiku 5.5 is the cheapest active Claude model on Forge LLM. Swap here to
+// compare quality (e.g. 'claude-sonnet-5-5'). Note: the 5.x models reject
+// temperature/top_p, so we send neither.
+export const MODEL = 'claude-haiku-5-5';
+
+const SECTIONS = ['explanation', 'whyItMatters', 'customerImpact', 'risks', 'progress'];
+
+const claimList = (description) => ({
+  type: 'array',
+  description,
+  items: {
+    type: 'object',
+    properties: {
+      text: { type: 'string', description: 'One plain-language sentence.' },
+      kind: {
+        type: 'string',
+        enum: ['confirmed', 'inferred'],
+        description:
+          'confirmed = directly stated in the cited sources. inferred = your reasonable interpretation; say so.',
+      },
+      sources: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Source ids (e.g. J1, C2) that support this sentence.',
+      },
+    },
+    required: ['text', 'kind', 'sources'],
+  },
+});
+
+const TOOL = {
+  type: 'function',
+  function: {
+    name: 'submit_translation',
+    description: 'Submit the audience-specific translation of the Jira issue.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'A jargon-free title for the work.' },
+        explanation: claimList('What is being changed, in plain language (2–4 sentences).'),
+        whyItMatters: claimList('Why it is being changed and why it matters to the business.'),
+        customerImpact: claimList('Who benefits or is affected, and how.'),
+        risks: claimList('What could go wrong or is uncertain.'),
+        progress: claimList('Current status in plain terms, including blockers and dates if known.'),
+        glossary: {
+          type: 'array',
+          description: 'Unavoidable technical terms, explained in one line each.',
+          items: {
+            type: 'object',
+            properties: { term: { type: 'string' }, meaning: { type: 'string' } },
+            required: ['term', 'meaning'],
+          },
+        },
+        missingContext: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Questions the sources do not answer that this audience would ask.',
+        },
+      },
+      required: ['title', ...SECTIONS, 'missingContext'],
+    },
+  },
+};
+
+function systemPrompt(audienceKey) {
+  const a = AUDIENCES[audienceKey];
+  return `You are Muggle. You translate technical Jira work for a non-technical reader without losing technical accuracy.
+
+Reader: ${a.label}. ${a.guidance}
+
+Rules:
+- Use only the SOURCES provided. Cite source ids on every sentence.
+- Mark a sentence "confirmed" only if a cited source states it. Otherwise mark it "inferred".
+- Never invent business benefits, customer numbers, dates or commitments. If the sources do not say why the work matters, say that it is not documented and add it to missingContext.
+- Never include secrets, credentials, personal data or internal hostnames.
+- Short, plain sentences. Explain unavoidable technical terms in the glossary.
+- Respond only by calling submit_translation.`;
+}
+
+function userPrompt(sources, gaps) {
+  const blocks = sources
+    .map((s) => `[${s.id}] ${s.kind.toUpperCase()} — ${s.title}\n${s.text}`)
+    .join('\n\n---\n\n');
+  const gapText = gaps.length ? `\n\nKNOWN GAPS:\n- ${gaps.join('\n- ')}` : '';
+  return `SOURCES:\n\n${blocks}${gapText}`;
+}
+
+/** Pulls the tool-call arguments out of the response, whatever shape they come in. */
+function extractArguments(response) {
+  const message = response?.choices?.[0]?.message;
+  const call = message?.tool_calls?.[0];
+  const args = call?.function?.arguments ?? call?.arguments;
+  if (args) return typeof args === 'string' ? JSON.parse(args) : args;
+  // Fallback: some models answer in text; try to parse JSON from it.
+  const content = typeof message?.content === 'string' ? message.content : '';
+  const match = content.match(/\{[\s\S]*\}/);
+  if (match) return JSON.parse(match[0]);
+  throw new Error('The model did not return a structured translation.');
+}
+
+/**
+ * Layer 4 — grounding check.
+ * - Removes citations to sources that were never retrieved.
+ * - A "confirmed" claim with no valid citation is downgraded to "inferred".
+ * Returns the cleaned translation and counts for transparency.
+ */
+export function ground(translation, sources) {
+  const valid = new Set(sources.map((s) => s.id));
+  const stats = { claims: 0, confirmed: 0, inferred: 0, downgraded: 0, droppedCitations: 0 };
+
+  for (const section of SECTIONS) {
+    translation[section] = (translation[section] || []).map((claim) => {
+      const cited = (claim.sources || []).filter((id) => valid.has(id));
+      stats.droppedCitations += (claim.sources || []).length - cited.length;
+      let kind = claim.kind === 'confirmed' ? 'confirmed' : 'inferred';
+      if (kind === 'confirmed' && cited.length === 0) {
+        kind = 'inferred';
+        stats.downgraded += 1;
+      }
+      stats.claims += 1;
+      stats[kind] += 1;
+      return { text: humanDates(claim.text), kind, sources: cited };
+    });
+  }
+  translation.title = humanDates(translation.title);
+  translation.glossary = translation.glossary || [];
+  translation.missingContext = (translation.missingContext || []).map(humanDates);
+  return { translation, stats };
+}
+
+/**
+ * Step 1 (runs as the user): gather the citable context.
+ * Kept separate so the slow model call can run in an async consumer while
+ * retrieval still happens with the requesting user's permissions.
+ */
+export async function prepareTranslation(issueKey, audienceInput, accountId) {
+  const audience = normaliseAudience(audienceInput);
+  const t0 = Date.now();
+  const { issue, sources, gaps } = await buildContext(issueKey, accountId); // raw issue left out: keeps the queue payload small
+  console.log(`context ${issueKey}: ${sources.length} sources, ${gaps.length} gaps, ${Date.now() - t0}ms`);
+  return { audience, issue, sources, gaps };
+}
+
+/** End-to-end, in one call (used by the Rovo action). */
+export async function translateIssue(issueKey, audienceInput, accountId) {
+  return runTranslation(await prepareTranslation(issueKey, audienceInput, accountId));
+}
+
+/** Step 2 (no product API calls): call the model, ground, and shape the result. */
+export async function runTranslation({ audience, issue, sources, gaps }) {
+  const started = Date.now();
+  const response = await chat({
+    model: MODEL,
+    max_completion_tokens: 2000,
+    messages: [
+      { role: 'system', content: systemPrompt(audience) },
+      { role: 'user', content: userPrompt(sources, gaps) },
+    ],
+    tools: [TOOL],
+    tool_choice: { type: 'function', function: { name: 'submit_translation' } },
+  });
+
+  console.log(`llm ${issue.key}: ${Date.now() - started}ms, usage ${JSON.stringify(response?.usage || {})}`);
+  const { translation, stats } = ground(extractArguments(response), sources);
+  // Merge retrieval gaps the model may have missed.
+  for (const g of gaps) {
+    if (!translation.missingContext.includes(g)) translation.missingContext.push(g);
+  }
+
+  const cited = new Set(SECTIONS.flatMap((s) => translation[s].flatMap((c) => c.sources)));
+
+  return {
+    issueKey: issue.key,
+    audience,
+    audienceLabel: AUDIENCES[audience].label,
+    original: { title: issue.title, description: issue.description, facts: issue.facts },
+    translation,
+    stats,
+    // Every source we read, flagged by whether the translation actually relies on it.
+    sources: sources.map(({ id, kind, title, url }) => ({ id, kind, title, url, cited: cited.has(id) })),
+    meta: { model: MODEL, ms: Date.now() - started, usage: response?.usage || null },
+  };
+}
+
+/* ── Correction drafting ──────────────────────────────────────────────────── */
+
+const CORRECTION_TOOL = {
+  type: 'function',
+  function: {
+    name: 'submit_correction',
+    description: 'Submit a short correction to a stakeholder update that is no longer accurate.',
+    parameters: {
+      type: 'object',
+      properties: {
+        headline: { type: 'string', description: 'One line saying what changed, in plain language.' },
+        message: {
+          type: 'string',
+          description: 'A short, calm correction (2–4 sentences) the author can post. Plain language for the audience.',
+        },
+        askOwner: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Questions to confirm with the engineering owner before posting, if the facts leave something open.',
+        },
+      },
+      required: ['headline', 'message', 'askOwner'],
+    },
+  },
+};
+
+/**
+ * Drafts a correction for a published statement that has drifted.
+ * Inputs are only facts: what was said, what changed (from Jira), and the
+ * current issue facts. The model must not invent new dates or reasons.
+ */
+export async function draftCorrection({ statement, drift, current }) {
+  const a = AUDIENCES[normaliseAudience(statement.audience)];
+  const said = [
+    `Title: ${statement.translation?.title}`,
+    ...['explanation', 'progress'].flatMap((s) => (statement.translation?.[s] || []).map((c) => `- ${c.text}`)),
+  ].join('\n');
+  const changes = humanDates(drift.map((d) => `- ${d.label}: ${d.was} → ${d.now}. ${d.note}`).join('\n'));
+
+  const response = await chat({
+    model: MODEL,
+    max_completion_tokens: 800,
+    messages: [
+      {
+        role: 'system',
+        content: `You are Muggle. A stakeholder update about Jira work is no longer accurate. Write a correction for the same reader: ${a.label}. ${a.guidance}
+Rules: use only the facts given. Do not invent reasons, new dates or promises. If the reason for a change is not given, say it is being confirmed and add a question for the owner. Be calm and brief. Write dates the way people say them, e.g. "21 December 2026", never as 2026-12-21. Respond only by calling submit_correction.`,
+      },
+      {
+        role: 'user',
+        content: humanDates(
+          `Issue: ${statement.issueKey}\n\nWHAT WAS SAID on ${statement.createdAt.slice(0, 10)}:\n${said}\n\nWHAT CHANGED IN JIRA SINCE:\n${changes}\n\nCURRENT FACTS:\n${JSON.stringify(current)}`
+        ),
+      },
+    ],
+    tools: [CORRECTION_TOOL],
+    tool_choice: { type: 'function', function: { name: 'submit_correction' } },
+  });
+  const out = extractArguments(response);
+  return {
+    headline: humanDates(out.headline) || 'This update has changed',
+    message: humanDates(out.message) || '',
+    askOwner: (out.askOwner || []).map(humanDates),
+  };
+}

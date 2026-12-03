@@ -1,0 +1,172 @@
+modules:
+  # ── Jira issue panel: translate, publish, and see if past updates still hold
+  jira:issuePanel:
+    - key: muggle-issue-panel
+      resource: main-ui-kit/entry-2
+      resolver:
+        function: panel-resolver
+      render: native
+      title: Muggle
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  # ── Jira global page: the stakeholder-update ledger + sample loader ───────
+  jira:globalPage:
+    - key: muggle-global-page
+      resource: ledger-ui
+      resolver:
+        function: page-resolver
+      title: Muggle
+
+  # ── Product triggers: re-check published updates when the facts change ───
+  trigger:
+    - key: muggle-issue-updated
+      function: issue-updated
+      events:
+        - avi:jira:updated:issue
+    - key: muggle-issuelink-changed
+      function: issuelink-changed
+      events:
+        - avi:jira:created:issuelink
+        - avi:jira:deleted:issuelink
+
+  # ── Rovo agent + actions ──────────────────────────────────────────────────
+  rovo:agent:
+    - key: muggle-agent
+      name: Muggle
+      description: Explains Jira work in plain language for non-technical audiences, with sources, and spots updates that are no longer true.
+      prompt: |
+        You are Muggle. You explain technical Jira work to non-technical people
+        (executives, product managers, business stakeholders, customer support,
+        project managers) without losing technical accuracy.
+
+        - When the user asks about a specific Jira issue, call translate-issue
+          with the issue key and the audience. If the user has not said who
+          they are, default to "product-manager".
+        - When the user asks whether earlier updates are still true, what has
+          changed, or what they need to correct, call get-stale-updates
+          (optionally with a project key).
+
+        Present results in plain language. Keep the distinction between
+        confirmed facts and inferences. Always list the sources returned.
+        Never invent business benefits, dates or commitments. When an update is
+        "now wrong", say clearly what changed and suggest correcting it from
+        the Muggle panel on the issue.
+      conversationStarters:
+        - Explain this ticket for an executive
+        - Which of our stakeholder updates are no longer true?
+        - What does this issue mean for customers?
+      actions:
+        - translate-issue
+        - get-stale-updates
+
+  action:
+    - key: translate-issue
+      name: Translate Jira issue
+      function: rovo-translate
+      actionVerb: GET
+      description: >-
+        Explains a Jira issue in plain language for an audience, with sources.
+        Each claim is marked confirmed or inferred; missing context is listed.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key, for example POP-2.
+        audience:
+          title: Audience
+          type: string
+          required: false
+          description: One of executive, product-manager, business-stakeholder, customer-support, project-manager.
+    - key: get-stale-updates
+      name: Find stale stakeholder updates
+      function: rovo-stale
+      actionVerb: GET
+      description: >-
+        Lists published stakeholder updates whose facts changed in Jira since
+        (due date, release, blockers, status), with what changed.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Optional Jira project key to limit the check, for example POP.
+
+  # ── Async queue: model calls run here, with a long timeout ────────────────
+  consumer:
+    - key: muggle-translate-consumer
+      queue: muggle-translate
+      function: translate-worker
+
+  # ── Forge LLM (Claude via Atlassian; billed to the app developer) ─────────
+  llm:
+    - key: muggle-llm
+      model:
+        - claude
+
+  function:
+    - key: translate-worker
+      handler: index.translateWorker
+      timeoutSeconds: 300
+    - key: panel-resolver
+      handler: index.panelHandler
+    - key: page-resolver
+      handler: index.pageHandler
+    - key: issue-updated
+      handler: index.issueUpdated
+    - key: issuelink-changed
+      handler: index.issueLinkChanged
+    - key: rovo-translate
+      handler: index.rovoTranslate
+    - key: rovo-stale
+      handler: index.rovoStaleUpdates
+
+resources:
+  - key: main-ui-kit
+    path: src/frontend/main-ui-kit
+    entry:
+      entry-2: jira-issue-panel.jsx
+  # Custom UI ledger page (built with `npm run build:ui`)
+  - key: ledger-ui
+    path: static/ledger/build
+
+permissions:
+  scopes:
+    # Read work items and people (translation, drift checks)
+    - read:jira-work
+    - read:jira-user
+    # Post comments the user confirmed; create sample issues
+    - write:jira-work
+    # Sample loader: create the sample project and its releases
+    - manage:jira-project
+    - manage:jira-configuration
+    - write:project:jira
+    # Read related Confluence pages
+    - search:confluence
+    - read:confluence-content.summary
+    - read:page:confluence
+    - read:confluence-space.summary
+    # Check that the viewer may read each Confluence page before citing it
+    - read:confluence-content.permission
+    # Sample loader: create the sample space and pages
+    - write:confluence-content
+    - write:confluence-space
+    - read:space:confluence
+    - write:space:confluence
+    - write:page:confluence
+    # Ledger and jobs
+    - storage:app
+
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/be9af354-ee6c-4451-af01-a032abcabe48
+  # One installation (and one Rovo agent): Jira is the home app; Confluence is
+  # used for reading context pages and the sample space.
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false

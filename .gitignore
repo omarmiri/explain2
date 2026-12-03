@@ -1,0 +1,17 @@
+# Dependencies and build output (rebuilt by `npm run build:ui` before deploy)
+node_modules/
+app/static/ledger/build/
+
+# Forge CLI local state
+.forge/
+
+# Personal tool settings
+.claude/settings.local.json
+.claude/launch.json
+.idea/
+.vscode/
+
+# Logs and OS noise
+*.log
+Thumbs.db
+.DS_Store

@@ -1,0 +1,333 @@
+import api, { route } from '@forge/api';
+import { kvs } from '@forge/kvs';
+import { isJiraAdmin } from './access';
+
+/**
+ * "Load Muggle sample project" — so judges and new users can try Muggle in two
+ * minutes on any site. Creates (or reuses) a Jira project and a Confluence space
+ * with realistic, deliberately technical content.
+ *
+ * Runs as the app, and only for Jira administrators (checked explicitly). Split into steps so each call stays under the resolver time limit.
+ * Every step is idempotent: re-running reuses what already exists.
+ */
+
+export const PROJECT_KEY = 'POP';
+const PROJECT_NAME = 'Patient Onboarding Portal';
+const SPACE_KEY = 'POP';
+const SPACE_NAME = 'Patient Onboarding Portal';
+const STATE_KEY = 'sample:state';
+
+const day = (offset) => {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+};
+
+const json = { Accept: 'application/json', 'Content-Type': 'application/json' };
+
+async function jira(path, options = {}) {
+  const res = await api.asApp().requestJira(path, { headers: json, ...options });
+  const body = res.status === 204 ? null : await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, body };
+}
+
+async function confluence(path, options = {}) {
+  const res = await api.asApp().requestConfluence(path, { headers: json, ...options });
+  const body = res.status === 204 ? null : await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, body };
+}
+
+const errText = (r) => JSON.stringify(r.body?.errors || r.body?.errorMessages || r.body?.message || r.body || r.status).slice(0, 300);
+
+export async function getSampleState() {
+  return (await kvs.get(STATE_KEY)) || null;
+}
+
+/* ── Step 1: project and releases ─────────────────────────────────────────── */
+
+async function stepProject(accountId) {
+  let project = await jira(route`/rest/api/3/project/${PROJECT_KEY}`);
+  if (!project.ok) {
+    const created = await jira(route`/rest/api/3/project`, {
+      method: 'POST',
+      body: JSON.stringify({
+        key: PROJECT_KEY,
+        name: PROJECT_NAME,
+        projectTypeKey: 'software',
+        projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-scrum-classic',
+        leadAccountId: accountId,
+        assigneeType: 'UNASSIGNED',
+        description: 'Sample project created by Muggle. Safe to delete.',
+      }),
+    });
+    if (!created.ok) {
+      throw new Error(
+        `Could not create the Jira project ${PROJECT_KEY} (HTTP ${created.status}). Creating projects needs Jira admin rights. ${errText(created)}`
+      );
+    }
+    project = await jira(route`/rest/api/3/project/${PROJECT_KEY}`);
+  } else if (project.body?.name !== PROJECT_NAME) {
+    throw new Error(`A different project already uses the key ${PROJECT_KEY} ("${project.body?.name}"). Rename it or remove it, then try again.`);
+  }
+
+  const versions = [
+    { name: 'Release 2.4', releaseDate: day(21), description: 'Spring intake release' },
+    { name: 'Release 2.5', releaseDate: day(49), description: 'Follow-up release' },
+  ];
+  const existing = (project.body?.versions || []).map((v) => v.name);
+  for (const v of versions) {
+    if (existing.includes(v.name)) continue;
+    const r = await jira(route`/rest/api/3/version`, {
+      method: 'POST',
+      body: JSON.stringify({ ...v, projectId: project.body.id }),
+    });
+    if (!r.ok) throw new Error(`Could not create version ${v.name}: ${errText(r)}`);
+  }
+  return { projectKey: PROJECT_KEY };
+}
+
+/* ── Step 2: issues ───────────────────────────────────────────────────────── */
+
+const ISSUES = [
+  {
+    id: 'epic',
+    type: 'Epic',
+    summary: 'Patient onboarding portal v2',
+    priority: 'High',
+    due: 35,
+    description:
+      'Rebuild the patient onboarding flow for the spring intake.\n\n' +
+      '* Self-service registration with SSO (replacing the legacy password form)\n' +
+      '* Insurance eligibility check during sign-up\n' +
+      '* Real-time profile sync to the clinic EHR\n\n' +
+      'See the goals page in the Patient Onboarding Portal Confluence space.',
+  },
+  {
+    id: 'auth',
+    type: 'Story',
+    parent: 'epic',
+    summary: 'Implement OAuth2 auth-code + PKCE with refresh-token rotation for patient portal SSO',
+    priority: 'High',
+    due: 18,
+    version: 'Release 2.4',
+    status: 'In Progress',
+    description:
+      'Replace the implicit grant in the patient portal SPA with authorization code + PKCE (S256) against the Okta tenant.\n\n' +
+      '*Scope*\n' +
+      '* BFF pattern: tokens held server-side; browser gets an HttpOnly, SameSite=Strict session cookie\n' +
+      '* Access token TTL 15m; refresh tokens rotated on every use with reuse detection (revoke family on replay)\n' +
+      '* Migrate ~38k active sessions; force re-auth only for sessions older than 30 days\n' +
+      '* Feature flag: auth.pkce.enabled (staged rollout 10% → 50% → 100%)\n\n' +
+      '*Acceptance criteria*\n' +
+      '* No tokens in localStorage or URL fragments\n' +
+      '* Silent refresh works across tabs; p95 login < 2.5s\n' +
+      '* Pen-test finding SEC-12 closed',
+    comment: 'PKCE flow merged behind auth.pkce.enabled. Refresh-token rotation is in review; reuse-detection needs the new JWKS endpoint.',
+  },
+  {
+    id: 'webhooks',
+    type: 'Story',
+    parent: 'epic',
+    summary: 'Migrate patient-profile sync from 60s REST polling to EHR webhook events',
+    priority: 'Medium',
+    due: 30,
+    version: 'Release 2.4',
+    description:
+      'Subscribe to Patient.update FHIR subscription (rest-hook) from the EHR instead of polling /Patient every 60s.\n' +
+      'Idempotent consumer keyed on meta.versionId; DLQ after 5 retries; backfill job for missed events.',
+  },
+  {
+    id: 'eligibility',
+    type: 'Story',
+    parent: 'epic',
+    summary: 'Insurance eligibility check via clearinghouse X12 270/271 during registration',
+    priority: 'Medium',
+    due: 25,
+    version: 'Release 2.4',
+    status: 'In Progress',
+    description:
+      'Call the clearinghouse real-time 270 eligibility inquiry at registration; parse 271 response for active coverage and copay.\n' +
+      'Timeout 4s with async fallback; never block registration on clearinghouse errors.',
+  },
+  {
+    id: 'redis',
+    type: 'Bug',
+    parent: 'epic',
+    summary: 'Intermittent 503 on /register under load — Redis connection pool exhaustion',
+    priority: 'High',
+    due: 10,
+    version: 'Release 2.4',
+    status: 'In Progress',
+    description:
+      'During load test at 400 rps, /register returns 503 for ~3% of requests. Root cause: Redis client pool (max 50) exhausted because session writes hold connections during the EHR call.\n' +
+      'Fix: release connection before the outbound call; raise pool to 200; add circuit breaker.',
+  },
+  {
+    id: 'cert',
+    type: 'Task',
+    summary: 'Renew IdP signing certificate and publish new JWKS endpoint',
+    priority: 'High',
+    due: 12,
+    description:
+      'Current Okta signing key expires soon. Generate new key pair, publish to /.well-known/jwks.json, dual-sign for 7 days, then retire old kid.\n' +
+      'Needs security team sign-off and a change window.',
+  },
+];
+
+async function createIssue(spec, keys, typeIds) {
+  const fields = {
+    project: { key: PROJECT_KEY },
+    issuetype: typeIds[spec.type] ? { id: typeIds[spec.type] } : { name: spec.type },
+    summary: spec.summary,
+    description: spec.description,
+  };
+  if (spec.parent) fields.parent = { key: keys[spec.parent] };
+  const optional = {
+    priority: spec.priority ? { name: spec.priority } : undefined,
+    duedate: spec.due != null ? day(spec.due) : undefined,
+    fixVersions: spec.version ? [{ name: spec.version }] : undefined,
+  };
+
+  // Try everything at once; if the create screen lacks a field, fall back to
+  // a minimal create followed by per-field edits (ignoring fields that cannot be set).
+  let r = await jira(route`/rest/api/2/issue`, {
+    method: 'POST',
+    body: JSON.stringify({ fields: { ...fields, ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v)) } }),
+  });
+  if (!r.ok) {
+    r = await jira(route`/rest/api/2/issue`, { method: 'POST', body: JSON.stringify({ fields }) });
+    if (!r.ok) throw new Error(`Could not create "${spec.summary}": ${errText(r)}`);
+    for (const [name, value] of Object.entries(optional)) {
+      if (!value) continue;
+      await jira(route`/rest/api/2/issue/${r.body.key}`, { method: 'PUT', body: JSON.stringify({ fields: { [name]: value } }) });
+    }
+  }
+  return r.body.key;
+}
+
+async function stepIssues() {
+  const state = (await getSampleState()) || {};
+  const keys = { ...(state.issues || {}) };
+
+  const meta = await jira(route`/rest/api/3/issue/createmeta/${PROJECT_KEY}/issuetypes`);
+  const typeIds = Object.fromEntries(((meta.body?.issueTypes || meta.body?.values) || []).map((t) => [t.name, t.id]));
+
+  for (const spec of ISSUES) {
+    if (keys[spec.id]) continue; // already created in an earlier run
+    keys[spec.id] = await createIssue(spec, keys, typeIds);
+    await kvs.set(STATE_KEY, { ...state, issues: keys }); // save progress as we go
+  }
+  return { issues: keys };
+}
+
+/* ── Step 3: workflow states and comments ─────────────────────────────────── */
+
+async function stepWorkflow() {
+  const state = await getSampleState();
+  const keys = state?.issues || {};
+  for (const spec of ISSUES) {
+    const key = keys[spec.id];
+    if (!key) continue;
+    if (spec.status) {
+      const t = await jira(route`/rest/api/3/issue/${key}/transitions`);
+      const match = (t.body?.transitions || []).find((x) => x.to?.name === spec.status || x.name === spec.status);
+      if (match) {
+        await jira(route`/rest/api/3/issue/${key}/transitions`, { method: 'POST', body: JSON.stringify({ transition: { id: match.id } }) });
+      }
+    }
+    if (spec.comment && !state.commented?.includes(spec.id)) {
+      await jira(route`/rest/api/2/issue/${key}/comment`, { method: 'POST', body: JSON.stringify({ body: spec.comment }) });
+      state.commented = [...(state.commented || []), spec.id];
+    }
+  }
+  await kvs.set(STATE_KEY, state);
+  return { done: true };
+}
+
+/* ── Step 4: Confluence space and pages ───────────────────────────────────── */
+
+function pages(keys) {
+  return [
+    {
+      title: 'Patient onboarding portal v2 — goals',
+      body: `<h2>Why we are doing this</h2>
+<p>Epic: ${keys.epic}. New-patient registration takes about 20 minutes today and is the second most common reason patients call the front desk. Goal: registration in under 5 minutes, before the spring intake.</p>
+<h2>Success measures</h2>
+<ul><li>Median registration time under 5 minutes</li><li>Front-desk calls about registration down 40%</li><li>Login-related support tickets down by half</li></ul>
+<h2>Scope</h2>
+<ul><li>Single sign-on for patients (${keys.auth})</li><li>Insurance eligibility check at sign-up (${keys.eligibility})</li><li>Profile changes reach the clinic system in real time (${keys.webhooks})</li></ul>
+<p>Release 2.4 is the spring intake release. Marketing has announced the new portal for that release.</p>`,
+    },
+    {
+      title: 'Patient portal authentication architecture',
+      body: `<h2>Summary</h2>
+<p>The patient portal currently uses the OAuth2 implicit grant, which puts access tokens in the browser. The Q3 penetration test (finding SEC-12) rated this high risk: a stolen token gives access to a patient's records.</p>
+<p>${keys.auth} replaces it with authorization code + PKCE and a backend-for-frontend, so tokens never reach the browser. Refresh tokens are rotated on every use; if an old one is replayed, the whole session is revoked.</p>
+<h2>Why it matters</h2>
+<p>Login problems were 31% of patient-portal support tickets in Q3, mostly from expired sessions on mobile. With rotation, patients can stay signed in for up to 30 days safely, instead of re-entering their password every day.</p>
+<h2>Dependencies</h2>
+<p>Reuse detection depends on the new signing key and JWKS endpoint (${keys.cert}). Rollout is staged behind a feature flag.</p>`,
+    },
+    {
+      title: 'Engineering glossary',
+      body: `<ul>
+<li><strong>PKCE</strong> — a safer way for apps to log users in without exposing secrets in the browser.</li>
+<li><strong>Refresh token</strong> — a long-lived pass the system uses to get new short-lived access without asking the user to log in again.</li>
+<li><strong>JWKS</strong> — the public list of keys other systems use to check that a login token is genuine.</li>
+<li><strong>Webhook</strong> — one system notifying another the moment something changes, instead of the other asking every minute.</li>
+<li><strong>Connection pool</strong> — a fixed set of open connections to a database that requests share; if all are busy, new requests fail.</li>
+</ul>`,
+    },
+  ];
+}
+
+async function stepConfluence() {
+  const state = await getSampleState();
+  const keys = state?.issues;
+  if (!keys?.auth) throw new Error('Create the Jira issues first.');
+
+  // Confluence REST v2 (the v1 space endpoints are retired).
+  const existing = await confluence(route`/wiki/api/v2/spaces?keys=${SPACE_KEY}`);
+  let spaceId = existing.body?.results?.[0]?.id;
+  if (!spaceId) {
+    const created = await confluence(route`/wiki/api/v2/spaces`, {
+      method: 'POST',
+      body: JSON.stringify({ key: SPACE_KEY, name: SPACE_NAME, description: { value: 'Sample space created by Muggle.', representation: 'plain' } }),
+    });
+    if (!created.ok) throw new Error(`Could not create the Confluence space ${SPACE_KEY}: ${errText(created)}`);
+    spaceId = created.body?.id;
+  }
+
+  const urls = [];
+  for (const p of pages(keys)) {
+    const found = await confluence(route`/wiki/api/v2/pages?space-id=${spaceId}&title=${p.title}`);
+    if (found.body?.results?.length) {
+      urls.push(found.body.results[0]._links?.webui);
+      continue;
+    }
+    const r = await confluence(route`/wiki/api/v2/pages`, {
+      method: 'POST',
+      body: JSON.stringify({ spaceId, status: 'current', title: p.title, body: { representation: 'storage', value: p.body } }),
+    });
+    if (!r.ok) throw new Error(`Could not create page "${p.title}": ${errText(r)}`);
+    urls.push(r.body?._links?.webui);
+  }
+  await kvs.set(STATE_KEY, { ...state, spaceKey: SPACE_KEY, loadedAt: new Date().toISOString() });
+  return { spaceKey: SPACE_KEY };
+}
+
+export async function runSampleStep(step, accountId) {
+  if (!(await isJiraAdmin(accountId))) throw new Error('Only Jira administrators can load the sample project.');
+  switch (step) {
+    case 'project':
+      return stepProject(accountId);
+    case 'issues':
+      return stepIssues();
+    case 'workflow':
+      return stepWorkflow();
+    case 'confluence':
+      return stepConfluence();
+    default:
+      throw new Error(`Unknown step ${step}`);
+  }
+}
