@@ -528,10 +528,9 @@ function Resolver({ p, c, siteUrl, onPages, onClose }) {
       <div className="claim__head">
         <Pill tone="bad">Doesn't match Jira</Pill>
         <span className="claim__field">{FIELD[c.field] || c.field}</span>
-        <span className="card__issue">
-          <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} />
-        </span>
       </div>
+
+      <TicketBrief siteUrl={siteUrl} issueKey={c.issueKey} summary={p.tickets?.[c.issueKey]?.summary} plain={step !== 1 ? result?.translation?.title : null} />
 
       <ol className="stepper">
         {STEPS.map((name, i) => (
@@ -596,6 +595,24 @@ function Resolver({ p, c, siteUrl, onPages, onClose }) {
         )}
       </div>
     </li>
+  );
+}
+
+/** The ticket in one line, kept in view through every step; its plain-words line once explained. */
+function TicketBrief({ siteUrl, issueKey, summary, plain }) {
+  return (
+    <div className="ticket-brief">
+      <p className="ticket-brief__line">
+        <IssueLink siteUrl={siteUrl} issueKey={issueKey} />
+        {summary && <span className="ticket-brief__summary">{summary}</span>}
+      </p>
+      {plain && (
+        <p className="ticket-brief__plain">
+          <span className="label">In plain words</span>
+          {plain}
+        </p>
+      )}
+    </div>
   );
 }
 
