@@ -339,7 +339,7 @@ async function notifyMismatches(record, claimIds) {
 
 /* ── What a person can do about a mismatch ────────────────────────────────── */
 
-async function claimFor(pageId, claimId, accountId) {
+export async function claimFor(pageId, claimId, accountId) {
   const record = await getWatched(pageId);
   const claim = record?.claims?.find((c) => c.id === claimId);
   if (!record || !claim) throw new Error('That statement is no longer on the page. Check again.');

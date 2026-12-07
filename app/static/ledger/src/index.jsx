@@ -393,16 +393,7 @@ function MismatchActions({ p, c, siteUrl, onPages }) {
 
   return (
     <>
-      {c.flag && (
-        <p className="flagged">
-          Comment added to the page {fmtDate(c.flag.at)}.{' '}
-          {c.flag.url && (
-            <a href={c.flag.url} onClick={(e) => { e.preventDefault(); router.open(c.flag.url); }}>
-              See comment
-            </a>
-          )}
-        </p>
-      )}
+      {c.flag && <Flagged c={c} />}
       <div className="act-row">
         <span className="act-row__q">Which is out of date?</span>
         <button
@@ -432,8 +423,27 @@ function MismatchActions({ p, c, siteUrl, onPages }) {
   );
 }
 
-function ClaimRow({ p, c, siteUrl, onPages }) {
+const tidyQuote = (q) => String(q || '').replace(/^[\s|]+|[\s|]+$/g, '').replace(/\s*\|\s*/g, ' · ');
+
+/** What the page says next to what Jira records. */
+function Sides({ c }) {
+  return (
+    <p className="claim__sides">
+      <span>
+        <span className="label">The page says</span>
+        {c.check.page}
+      </span>
+      <span>
+        <span className="label">Jira records</span>
+        <strong className="claim__jira">{c.check.jira}</strong>
+      </span>
+    </p>
+  );
+}
+
+function ClaimRow({ p, c, siteUrl, onPages, open, onOpen }) {
   const bad = c.check?.state === 'mismatch' && !c.dismissed;
+  if (bad && open) return <Resolver p={p} c={c} siteUrl={siteUrl} onPages={onPages} onClose={() => onOpen(null)} />;
   return (
     <li className={`claim ${bad ? 'claim--bad' : ''}`}>
       <div className="claim__head">
@@ -445,26 +455,17 @@ function ClaimRow({ p, c, siteUrl, onPages }) {
           <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} />
         </span>
       </div>
-      <blockquote className="claim__quote">“{String(c.quote || '').replace(/^[\s|]+|[\s|]+$/g, '').replace(/\s*\|\s*/g, ' · ')}”</blockquote>
-      {c.check?.state === 'mismatch' && (
-        <p className="claim__sides">
-          <span>
-            <span className="label">The page says</span>
-            {c.check.page}
-          </span>
-          <span>
-            <span className="label">Jira records</span>
-            <strong>{c.check.jira}</strong>
-          </span>
-        </p>
-      )}
+      <blockquote className="claim__quote">“{tidyQuote(c.quote)}”</blockquote>
+      {c.check?.state === 'mismatch' && <Sides c={c} />}
+      {bad && c.flag && <Flagged c={c} />}
       {bad && (
-        <p className="claim__help small muted">
-          Not sure what Jira means here? Open <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} /> and explain it in the explain2 panel, in words for
-          you or for the page's readers.
-        </p>
+        <div className="act-row">
+          <button className="btn btn--primary" onClick={() => onOpen(c.id)}>
+            Resolve
+          </button>
+          <span className="muted small">Review, understand, then decide which side is out of date.</span>
+        </div>
       )}
-      {bad && <MismatchActions p={p} c={c} siteUrl={siteUrl} onPages={onPages} />}
       {c.dismissed && (
         <button className="link-btn" onClick={() => invoke('ignoreClaim', { pageId: p.pageId, claimId: c.id, undo: true }).then((r) => r?.pages && onPages(r.pages))}>
           Stop ignoring
@@ -474,8 +475,172 @@ function ClaimRow({ p, c, siteUrl, onPages }) {
   );
 }
 
+function Flagged({ c }) {
+  return (
+    <p className="flagged">
+      Comment added to the page {fmtDate(c.flag.at)}.{' '}
+      {c.flag.url && (
+        <a href={c.flag.url} onClick={(e) => { e.preventDefault(); router.open(c.flag.url); }}>
+          See comment
+        </a>
+      )}
+    </p>
+  );
+}
+
+/* ── Resolving one mismatch: review, understand, decide ───────────────────── */
+
+const STEPS = ['Review', 'Understand', 'Decide'];
+const EXPLAIN_FOR = [
+  { audience: 'product-manager', label: 'you' },
+  { audience: 'business-stakeholder', label: "the page's readers" },
+  { audience: 'customer-support', label: 'the support team' },
+];
+
+function Resolver({ p, c, siteUrl, onPages, onClose }) {
+  const [step, setStep] = useState(0);
+  const [reader, setReader] = useState(EXPLAIN_FOR[0]);
+  const [explaining, setExplaining] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  const explain = async () => {
+    setExplaining(true);
+    setError(null);
+    setResult(null);
+    try {
+      const started = await invoke('explainClaim', { pageId: p.pageId, claimId: c.id, audience: reader.audience });
+      if (started?.error) throw new Error(started.error);
+      setResult({ ...(await waitForJob(started.jobId)), reader });
+    } catch (e) {
+      setError(e.message || String(e));
+    } finally {
+      setExplaining(false);
+    }
+  };
+
+  const captions = [
+    step > 0 ? `Page: ${c.check.page} · Jira: ${c.check.jira}` : '',
+    result ? `For ${result.reader.label}` : step > 1 ? 'Skipped' : 'Optional',
+    '',
+  ];
+
+  return (
+    <li className="claim claim--open">
+      <div className="claim__head">
+        <Pill tone="bad">Doesn't match Jira</Pill>
+        <span className="claim__field">{FIELD[c.field] || c.field}</span>
+        <span className="card__issue">
+          <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} />
+        </span>
+      </div>
+
+      <ol className="stepper">
+        {STEPS.map((name, i) => (
+          <li key={name} className={`stepper__step ${i === step ? 'is-now' : i < step ? 'is-past' : ''}`}>
+            <button className="stepper__btn" onClick={() => setStep(i)} aria-current={i === step ? 'step' : undefined}>
+              <span className="stepper__dot" aria-hidden="true">{i < step ? '✓' : i + 1}</span>
+              <span className="stepper__name">{name}</span>
+              <span className="stepper__cap">{captions[i]}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <div className="stepper__pane">
+        {step === 0 && (
+          <>
+            <blockquote className="claim__quote">“{tidyQuote(c.quote)}”</blockquote>
+            <Sides c={c} />
+            <p className="muted small">
+              From <a href={p.url} onClick={(e) => { e.preventDefault(); router.open(p.url); }}>{p.title}</a>, checked against{' '}
+              <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} /> {fmtDate(p.checkedAt)}.
+            </p>
+          </>
+        )}
+
+        {step === 1 && (
+          <>
+            <p className="muted small">Not sure what Jira means here? Explain {c.issueKey} in plain words, with every sentence linked to where it came from.</p>
+            <div className="chips" role="group" aria-label="Explain it for">
+              <span className="chips__label">Explain it for</span>
+              {EXPLAIN_FOR.map((r) => (
+                <button key={r.audience} className={`chip ${reader.audience === r.audience ? 'chip--on' : ''}`} onClick={() => setReader(r)} aria-pressed={reader.audience === r.audience} disabled={explaining}>
+                  {r.label}
+                </button>
+              ))}
+              <button className="btn btn--subtle" onClick={explain} disabled={explaining}>
+                {explaining ? 'Explaining…' : result ? 'Explain again' : 'Explain it here'}
+              </button>
+            </div>
+            {explaining && <p className="muted small">Reading {c.issueKey}, its Epic, linked work and pages. About half a minute.</p>}
+            {result && <InlineExplanation result={result} />}
+            {error && <p className="error">{error}</p>}
+          </>
+        )}
+
+        {step === 2 && <MismatchActions p={p} c={c} siteUrl={siteUrl} onPages={onPages} />}
+      </div>
+
+      <div className="stepper__nav">
+        {step > 0 ? (
+          <button className="link-btn" onClick={() => setStep(step - 1)}>← Back</button>
+        ) : (
+          <button className="link-btn link-btn--quiet" onClick={onClose}>Close</button>
+        )}
+        {step === 0 && (
+          <button className="link-btn" onClick={() => setStep(2)}>Skip to decide</button>
+        )}
+        {step < 2 ? (
+          <button className="btn btn--primary stepper__next" onClick={() => setStep(step + 1)}>Next →</button>
+        ) : (
+          <button className="link-btn link-btn--quiet stepper__next" onClick={onClose}>Close</button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** The ticket explained, short: the summary sentences with their sources. */
+function InlineExplanation({ result }) {
+  const t = result.translation || {};
+  const cited = (result.sources || []).filter((s) => s.cited);
+  const numberOf = Object.fromEntries(cited.map((s, i) => [s.id, i + 1]));
+  const byId = Object.fromEntries((result.sources || []).map((s) => [s.id, s]));
+  const open = (url) => (e) => { e.preventDefault(); router.open(url); };
+  return (
+    <div className="inline-ex">
+      {t.title && <p className="inline-ex__title">{t.title}</p>}
+      <p className="inline-ex__text">
+        {(t.explanation || []).map((claim, i) => {
+          const nums = (claim.sources || []).map((id) => [id, numberOf[id]]).filter(([, n]) => n);
+          return (
+            <span key={i} className={claim.kind !== 'confirmed' ? 'sentence sentence--inferred' : 'sentence'} title={claim.kind !== 'confirmed' ? 'Our reading: not stated in the sources' : undefined}>
+              {claim.text}
+              {nums.map(([id, n]) => (
+                <a key={id} className="cite" href={byId[id]?.url} onClick={open(byId[id]?.url)} title={byId[id]?.title}>{n}</a>
+              ))}{' '}
+            </span>
+          );
+        })}
+      </p>
+      {cited.length > 0 && (
+        <ol className="inline-ex__sources">
+          {cited.map((s, i) => (
+            <li key={s.id}>
+              <span className="cite cite--static">{i + 1}</span>
+              <a href={s.url} onClick={open(s.url)}>{s.title}</a>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function PageCard({ p, siteUrl, onRemoved, onPages }) {
   const [showAll, setShowAll] = useState(false);
+  const [openId, setOpenId] = useState(null); // the one mismatch being resolved
   const [error, setError] = useState(null);
   const claims = p.claims || [];
   const bad = claims.filter((c) => c.check?.state === 'mismatch' && !c.dismissed);
@@ -514,7 +679,7 @@ function PageCard({ p, siteUrl, onRemoved, onPages }) {
       ) : (
         <ul className="claims">
           {bad.map((c) => (
-            <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} />
+            <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} open={openId === c.id} onOpen={setOpenId} />
           ))}
           {(showAll || !bad.length) && rest.map((c) => <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} />)}
         </ul>

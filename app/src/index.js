@@ -28,6 +28,7 @@ import {
   commentOnPage,
   fixJira,
   mentionsOf,
+  claimFor,
 } from './lib/pages';
 
 /*
@@ -310,6 +311,23 @@ const pageAction = (fn) => async ({ payload, context }) => {
 
 page.define('ignoreClaim', pageAction((pageId, claimId, p, who) => dismissClaim(pageId, claimId, who, Boolean(p?.undo))));
 page.define('commentOnPage', pageAction((pageId, claimId, p, who) => commentOnPage(pageId, claimId, p?.message, who)));
+/**
+ * "Understand" on a mismatch: explains the statement's ticket right on the
+ * explain2 page. The ticket comes from the stored statement, never from the
+ * payload, and the same page and ticket permission checks apply.
+ */
+page.define('explainClaim', async ({ payload, context }) => {
+  try {
+    const { claim } = await claimFor(String(payload?.pageId || ''), String(payload?.claimId || ''), context.accountId);
+    const input = await prepareTranslation(claim.issueKey, payload?.audience, context.accountId);
+    return await startJob('translate', context.accountId, input);
+  } catch (e) {
+    if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
+    console.error('explain claim failed', e);
+    return { error: e.message || String(e) };
+  }
+});
+
 page.define('fixJira', pageAction((pageId, claimId, p, who) => fixJira(pageId, claimId, who)));
 
 /** Stops watching. Allowed for whoever started watching it, or a Jira admin. */
