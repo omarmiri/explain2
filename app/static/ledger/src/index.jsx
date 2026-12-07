@@ -26,7 +26,7 @@ const SAMPLE_STEPS = [
 ];
 const RESET_STEP = { step: 'reset', label: 'Putting the sample tickets back and clearing earlier updates' };
 const RESET_NOTE =
-  "Puts the sample tickets' dates, releases and statuses back, removes explain2's own comments on the sample tickets and status page, and clears their updates and watched pages here. Comments people wrote stay.";
+  "Puts the sample tickets' dates, releases and statuses back, removes explain2's own comments on the sample tickets, rewrites the status page, and clears their updates and watched pages here. Comments people wrote stay.";
 
 const READER = {
   executive: 'an executive',

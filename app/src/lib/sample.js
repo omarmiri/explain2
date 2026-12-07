@@ -277,9 +277,9 @@ async function ensureBlocks(blocker, blocked) {
 /**
  * Puts the sample back to its starting point so a demo starts clean:
  * ticket dates, releases and statuses as first created (dates relative to
- * today); explain2's own published comments on the sample tickets and pages
- * removed (the sample's seed comments and anyone else's are kept); the ledger
- * and watched sample pages cleared; the space description up to date. The
+ * today); explain2's own published comments on the sample tickets removed
+ * (the sample's seed comments and anyone else's are kept); the ledger and
+ * watched sample pages cleared. The
  * later steps then rewrite the status page and watch it again.
  */
 async function stepReset() {
@@ -288,7 +288,7 @@ async function stepReset() {
   const sampleKeys = new Set(Object.values(keys));
   const me = (await jira(route`/rest/api/3/myself`)).body?.accountId; // the app's own account
   const seeds = new Set(ISSUES.map((i) => i.comment).filter(Boolean));
-  const report = { tickets: 0, comments: 0, pageComments: 0, updates: 0, pages: 0 };
+  const report = { tickets: 0, comments: 0, updates: 0, pages: 0 };
 
   // Releases: unreleased, dates relative to today.
   const project = await jira(route`/rest/api/3/project/${PROJECT_KEY}`);
@@ -326,28 +326,12 @@ async function stepReset() {
     report.updates++;
   }
 
-  // Watched pages about the sample, and explain2's comments on them.
+  // Watched pages about the sample. (Comments explain2 added to a page stay:
+  // removing them needs Confluence comment scopes the app does not ask for.)
   for (const p of await allWatched()) {
     if (!(p.issueKeys || []).length || !p.issueKeys.every((k) => sampleKeys.has(k))) continue;
-    const fc = await confluence(route`/wiki/api/v2/pages/${p.pageId}/footer-comments?limit=100`);
-    for (const c of fc.body?.results || []) {
-      if (!me || c.version?.authorId !== me) continue;
-      const d = await confluence(route`/wiki/rest/api/content/${c.id}`, { method: 'DELETE' });
-      if (d.ok) report.pageComments++;
-      else console.log(`reset: page comment ${c.id} not removed (HTTP ${d.status})`);
-    }
     await unwatch(p.pageId);
     report.pages++;
-  }
-
-  // Space description from before the rename.
-  const space = await confluence(route`/wiki/rest/api/space/${SPACE_KEY}`);
-  if (space.ok) {
-    const r = await confluence(route`/wiki/rest/api/space/${SPACE_KEY}`, {
-      method: 'PUT',
-      body: JSON.stringify({ name: SPACE_NAME, description: { plain: { value: 'Sample space created by explain2.', representation: 'plain' } } }),
-    });
-    if (!r.ok) console.log(`reset: space description not updated (HTTP ${r.status})`);
   }
 
   console.log('sample reset', JSON.stringify(report));
