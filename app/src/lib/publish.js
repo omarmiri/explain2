@@ -5,7 +5,7 @@ import { humanDates } from './dates';
  * Publishing: turns a translation or a correction into a Jira comment (ADF).
  * Posted as the app only after the person confirmed in the UI and passed an
  * explicit ADD_COMMENTS check; the comment opens by @mentioning them, so it is
- * clear who chose to publish it. Muggle never posts on its own.
+ * clear who chose to publish it. explain2 never posts on its own.
  */
 
 const SECTION_TITLES = {
@@ -34,7 +34,7 @@ export function translationToAdf(result, accountId) {
   const byId = Object.fromEntries(result.sources.map((s) => [s.id, s]));
   const content = [
     heading(`🪄 ${t.title}`),
-    para(mention(accountId), ...em(` shared this plain-language update for a ${result.audienceLabel.toLowerCase()}, written with Muggle.`)),
+    para(mention(accountId), ...em(` shared this plain-language update for a ${result.audienceLabel.toLowerCase()}, written with explain2.`)),
   ];
 
   for (const [key, title] of Object.entries(SECTION_TITLES)) {
@@ -56,7 +56,7 @@ export function translationToAdf(result, accountId) {
     content.push(heading('Sources', 4));
     content.push(bullets(cited.map((s) => [...text(`[${s.id}] `), ...link(byId[s.id].title, byId[s.id].url)])));
   }
-  content.push(para(em('Sentences marked (inferred) are interpretation, not stated in the sources. Muggle will flag this update if the facts behind it change.')));
+  content.push(para(em('Sentences marked (inferred) are interpretation, not stated in the sources. explain2 will flag this update if the facts behind it change.')));
   return { type: 'doc', version: 1, content };
 }
 
@@ -66,11 +66,11 @@ export function correctionToAdf({ headline, message, drift, original, accountId 
     version: 1,
     content: [
       heading(`🔁 Update: ${headline}`),
-      para(mention(accountId), ...em(' posted this correction with Muggle.')),
+      para(mention(accountId), ...em(' posted this correction with explain2.')),
       para(text(message)),
       heading('What changed since the last update', 4),
       bullets(drift.map((d) => text(humanDates(`${d.label}: ${d.was} → ${d.now}`)))),
-      para(em(humanDates(`Corrects the update "${original}" — flagged by Muggle when the facts behind it changed.`))),
+      para(em(humanDates(`Corrects the update "${original}" — flagged by explain2 when the facts behind it changed.`))),
     ],
   };
 }

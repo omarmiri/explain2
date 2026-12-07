@@ -1,6 +1,6 @@
 /**
  * Anchors are the facts a stakeholder update rests on. When an update is
- * published, Muggle snapshots them; later it compares the snapshot with the
+ * published, explain2 snapshots them; later it compares the snapshot with the
  * issue as it is now. Any difference means the update may no longer be true.
  *
  * The comparison is always "snapshot vs now" (not a log of events), so if a

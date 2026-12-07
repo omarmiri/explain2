@@ -4,7 +4,7 @@ import { browsableIssueIds, canReadPage } from './access';
 /**
  * Layer 1 — context retrieval.
  *
- * Collects everything Muggle is allowed to cite for one issue. Every item gets a
+ * Collects everything explain2 is allowed to cite for one issue. Every item gets a
  * short source id (J1, J2…, C1, C2…) so the model can cite it and the validator
  * can check the citation really exists.
  *
@@ -140,7 +140,7 @@ async function cqlSearch(cql, limit) {
  *  1. Pages that mention the issue key or its parent's key — strong evidence.
  *  2. Pages that match the summary's key words — kept only if the title or
  *     excerpt shares at least two significant terms with the issue.
- * Failure is non-fatal: Muggle still works on Jira alone and reports the gap.
+ * Failure is non-fatal: explain2 still works on Jira alone and reports the gap.
  */
 async function searchConfluence(issue, parentKey, accountId) {
   const keys = [issue.key, parentKey].filter(Boolean);

@@ -1,4 +1,4 @@
-/* Muggle ledger. Atlassian design tokens with light fallbacks, so the page
+/* explain2 ledger. Atlassian design tokens with light fallbacks, so the page
    follows Jira's light / dark theme once view.theme.enable() has run. */
 
 :root {

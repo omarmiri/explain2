@@ -77,7 +77,7 @@ const TOOL = {
 
 function systemPrompt(audienceKey) {
   const a = AUDIENCES[audienceKey];
-  return `You are Muggle. You translate technical Jira work for a non-technical reader without losing technical accuracy.
+  return `You are explain2. You translate technical Jira work for a non-technical reader without losing technical accuracy.
 
 Reader: ${a.label}. ${a.guidance}
 
@@ -295,7 +295,7 @@ export async function draftCorrection({ statement, drift, current }) {
     messages: [
       {
         role: 'system',
-        content: `You are Muggle. A stakeholder update about Jira work is no longer accurate. Write a correction for the same reader: ${a.label}. ${a.guidance}
+        content: `You are explain2. A stakeholder update about Jira work is no longer accurate. Write a correction for the same reader: ${a.label}. ${a.guidance}
 Rules: use only the facts given. Do not invent reasons, new dates or promises. If the reason for a change is not given, say it is being confirmed and add a question for the owner. Be calm and brief. Write dates the way people say them, e.g. "21 December 2026", never as 2026-12-21. Respond only by calling submit_correction.`,
       },
       {

@@ -3,7 +3,7 @@ import { kvs } from '@forge/kvs';
 import { isJiraAdmin } from './access';
 
 /**
- * "Load Muggle sample project" — so judges and new users can try Muggle in two
+ * "Load explain2 sample project" — so judges and new users can try explain2 in two
  * minutes on any site. Creates (or reuses) a Jira project and a Confluence space
  * with realistic, deliberately technical content.
  *
@@ -57,7 +57,7 @@ async function stepProject(accountId) {
         projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-scrum-classic',
         leadAccountId: accountId,
         assigneeType: 'UNASSIGNED',
-        description: 'Sample project created by Muggle. Safe to delete.',
+        description: 'Sample project created by explain2. Safe to delete.',
       }),
     });
     if (!created.ok) {
@@ -292,7 +292,7 @@ async function stepConfluence() {
   if (!spaceId) {
     const created = await confluence(route`/wiki/api/v2/spaces`, {
       method: 'POST',
-      body: JSON.stringify({ key: SPACE_KEY, name: SPACE_NAME, description: { value: 'Sample space created by Muggle.', representation: 'plain' } }),
+      body: JSON.stringify({ key: SPACE_KEY, name: SPACE_NAME, description: { value: 'Sample space created by explain2.', representation: 'plain' } }),
     });
     if (!created.ok) throw new Error(`Could not create the Confluence space ${SPACE_KEY}: ${errText(created)}`);
     spaceId = created.body?.id;

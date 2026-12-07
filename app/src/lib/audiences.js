@@ -1,5 +1,5 @@
 /**
- * The five predefined audience profiles from the Muggle spec.
+ * The five predefined audience profiles from the explain2 spec.
  * Each profile tells the model who is reading and what they care about.
  */
 export const AUDIENCES = {

@@ -2,11 +2,10 @@ modules:
   # ── Jira issue panel: translate, publish, and see if past updates still hold
   jira:issuePanel:
     - key: muggle-issue-panel
-      resource: main-ui-kit/entry-2
+      resource: panel-ui
       resolver:
         function: panel-resolver
-      render: native
-      title: Muggle
+      title: explain2
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
   # ── Jira global page: the stakeholder-update ledger + sample loader ───────
@@ -15,7 +14,7 @@ modules:
       resource: ledger-ui
       resolver:
         function: page-resolver
-      title: Muggle
+      title: explain2
 
   # ── Product triggers: re-check published updates when the facts change ───
   trigger:
@@ -32,10 +31,10 @@ modules:
   # ── Rovo agent + actions ──────────────────────────────────────────────────
   rovo:agent:
     - key: muggle-agent
-      name: Muggle
+      name: explain2
       description: Explains Jira work in plain language for non-technical audiences, with sources, and spots updates that are no longer true.
       prompt: |
-        You are Muggle. You explain technical Jira work to non-technical people
+        You are explain2. You explain technical Jira work to non-technical people
         (executives, product managers, business stakeholders, customer support,
         project managers) without losing technical accuracy.
 
@@ -50,7 +49,7 @@ modules:
         confirmed facts and inferences. Always list the sources returned.
         Never invent business benefits, dates or commitments. When an update is
         "now wrong", say clearly what changed and suggest correcting it from
-        the Muggle panel on the issue.
+        the explain2 panel on the issue.
       conversationStarters:
         - Explain this ticket for an executive
         - Which of our stakeholder updates are no longer true?
@@ -122,11 +121,9 @@ modules:
       handler: index.rovoStaleUpdates
 
 resources:
-  - key: main-ui-kit
-    path: src/frontend/main-ui-kit
-    entry:
-      entry-2: jira-issue-panel.jsx
-  # Custom UI ledger page (built with `npm run build:ui`)
+  # Custom UI issue panel and ledger page (built with `npm run build:ui`)
+  - key: panel-ui
+    path: static/panel/build
   - key: ledger-ui
     path: static/ledger/build
 

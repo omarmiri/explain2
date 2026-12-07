@@ -1,6 +1,7 @@
 # Dependencies and build output (rebuilt by `npm run build:ui` before deploy)
 node_modules/
 app/static/ledger/build/
+app/static/panel/build/
 
 # Forge CLI local state
 .forge/

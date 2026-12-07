@@ -4,7 +4,7 @@ import { invoke, router, view } from '@forge/bridge';
 import { humanDates } from '../../../src/lib/dates';
 
 /*
- * The Muggle ledger, written for the people who read updates rather than the
+ * The explain2 ledger, written for the people who read updates rather than the
  * people who write tickets: what we told people, and whether it is still true.
  * Only updates about issues the viewer can see are returned by the resolver.
  */
@@ -68,10 +68,10 @@ function Headline({ counts, total }) {
   let sub;
   if (!total) {
     title = 'Nothing shared yet.';
-    sub = 'When someone publishes a plain-language update from a Jira issue, it shows up here, and Muggle keeps checking it against Jira.';
+    sub = 'When someone publishes a plain-language update from a Jira issue, it shows up here, and explain2 keeps checking it against Jira.';
   } else if (!attention) {
     title = 'Everything your team has told people is still true.';
-    sub = `Muggle is watching ${counts.fresh || 0} ${counts.fresh === 1 ? 'update' : 'updates'} and will flag any that the facts in Jira stop supporting.`;
+    sub = `explain2 is watching ${counts.fresh || 0} ${counts.fresh === 1 ? 'update' : 'updates'} and will flag any that the facts in Jira stop supporting.`;
   } else {
     const wrong = counts.wrong || 0;
     const outdated = counts.outdated || 0;
@@ -243,7 +243,7 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
         <h3>{state?.loadedAt ? 'The sample project is ready' : 'See it work on a sample project'}</h3>
         {state?.loadedAt ? (
           <p>
-            Open <IssueLink siteUrl={siteUrl} issueKey={story} />, translate it for a product manager in the Muggle panel and publish. Then move its due date and come back here.
+            Open <IssueLink siteUrl={siteUrl} issueKey={story} />, translate it for a product manager in the explain2 panel and publish. Then move its due date and come back here.
           </p>
         ) : (
           <p>

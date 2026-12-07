@@ -3,7 +3,7 @@ import api, { route } from '@forge/api';
 /**
  * Explicit permission checks.
  *
- * Muggle calls Atlassian APIs as the app (no per-user OAuth consent prompt), so
+ * explain2 calls Atlassian APIs as the app (no per-user OAuth consent prompt), so
  * it must never rely on the API to filter by user. Every read that is shown to
  * a person, and every write made for them, is checked here against that
  * person's own Jira / Confluence permissions first. All checks fail closed.
