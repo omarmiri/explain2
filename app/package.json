@@ -13,6 +13,7 @@
     "esbuild": "^0.28.2"
   },
   "scripts": {
+    "test": "esbuild test/*.test.js --bundle --platform=node --format=esm --outdir=.test-build --out-extension:.js=.mjs --log-level=warning --alias:@forge/llm=./test/stubs/forge.js --alias:@forge/kvs=./test/stubs/forge.js --alias:@forge/api=./test/stubs/forge.js --alias:@forge/events=./test/stubs/forge.js --alias:@forge/resolver=./test/stubs/forge.js --alias:@forge/bridge=./test/stubs/forge.js && node --test --test-reporter=dot \".test-build/*.test.mjs\"",
     "build:ui": "esbuild static/ledger/src/index.jsx --bundle --minify --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --outfile=static/ledger/build/app.js --log-level=warning && esbuild static/panel/src/index.jsx --bundle --minify --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --outfile=static/panel/build/app.js --log-level=warning && node -e \"const f=require('fs');for(const d of ['ledger','panel'])for(const n of ['index.html','styles.css'])f.copyFileSync('static/'+d+'/public/'+n,'static/'+d+'/build/'+n)\""
   }
 }

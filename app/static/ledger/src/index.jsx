@@ -273,6 +273,22 @@ const TABS = [
   { id: 'history', label: 'Corrected', match: (h) => h === 'corrected' },
 ];
 
+/** Today's AI use on this site, against the daily cap. Quiet unless it is getting close. */
+function UsageLine() {
+  const [usage, setUsage] = useState(null);
+  useEffect(() => {
+    invoke('getUsage').then(setUsage).catch(() => {});
+  }, []);
+  if (!usage?.limit) return null;
+  const pct = Math.min(100, Math.round((usage.used / usage.limit) * 100));
+  return (
+    <p className={`usage ${pct >= 80 ? 'usage--high' : ''}`}>
+      AI used today: {pct}% of this site's daily limit
+      {pct >= 100 ? ' — new explanations will work again after midnight UTC.' : '.'}
+    </p>
+  );
+}
+
 function App() {
   const [siteUrl, setSiteUrl] = useState('');
   const [ledger, setLedger] = useState(null);
@@ -363,6 +379,7 @@ function App() {
       )}
 
       {error && <p className="error">Could not load updates: {error}</p>}
+      <UsageLine />
     </main>
   );
 }

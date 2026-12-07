@@ -1,4 +1,4 @@
-import { chat } from '@forge/llm';
+import { llmChat } from './usage';
 import { AUDIENCES, normaliseAudience } from './audiences';
 import { buildContext } from './context';
 import { humanDates } from './dates';
@@ -122,7 +122,7 @@ function userPrompt(sources, gaps) {
 }
 
 /** Pulls the tool-call arguments out of the response, whatever shape they come in. */
-function extractArguments(response) {
+export function extractArguments(response) {
   const message = response?.choices?.[0]?.message;
   const call = message?.tool_calls?.[0];
   const args = call?.function?.arguments ?? call?.arguments;
@@ -144,7 +144,7 @@ function extractArguments(response) {
  * The model occasionally sends a list as a JSON-encoded string, a single object
  * or a bare sentence instead of an array. Coerce all of those to an array.
  */
-function asList(value) {
+export function asList(value) {
   if (Array.isArray(value)) return value;
   if (typeof value === 'string') {
     const s = value.trim().replace(/<\/\w+>\s*$/, '').trim();
@@ -163,7 +163,7 @@ function asList(value) {
 }
 
 /** A question or note the model may send as a string or as {question: "..."} etc. */
-function asText(q) {
+export function asText(q) {
   if (typeof q === 'string') return q.trim();
   if (q && typeof q === 'object') {
     return String(q.question ?? q.text ?? q.q ?? Object.values(q).find((v) => typeof v === 'string') ?? '').trim();
@@ -178,7 +178,7 @@ function asText(q) {
  * field the model did fill properly).
  */
 const PARAM = /<\/?\w+>\s*<parameter name="(\w+)">/g;
-function salvageLeakedParams(translation) {
+export function salvageLeakedParams(translation) {
   for (const [key, value] of Object.entries({ ...translation })) {
     if (typeof value !== 'string' || !value.includes('<parameter name=')) continue;
     const parts = value.split(PARAM); // [own, name1, chunk1, name2, chunk2, ...]
@@ -241,7 +241,7 @@ export async function translateIssue(issueKey, audienceInput, accountId) {
 /** Step 2 (no product API calls): call the model, ground, and shape the result. */
 export async function runTranslation({ audience, issue, sources, gaps }) {
   const started = Date.now();
-  const response = await chat({
+  const response = await llmChat({
     model: MODEL,
     max_completion_tokens: 2000,
     messages: [
@@ -313,7 +313,7 @@ export async function draftCorrection({ statement, drift, current }) {
   ].join('\n');
   const changes = humanDates(drift.map((d) => `- ${d.label}: ${d.was} → ${d.now}. ${d.note}`).join('\n'));
 
-  const response = await chat({
+  const response = await llmChat({
     model: MODEL,
     max_completion_tokens: 800,
     messages: [

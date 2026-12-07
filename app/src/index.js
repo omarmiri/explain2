@@ -9,6 +9,7 @@ import { saveStatement, getStatement, putStatement, statementsForIssue, allState
 import { translationToAdf, correctionToAdf, postComment } from './lib/publish';
 import { getIssueRaw } from './lib/context';
 import { humanDates } from './lib/dates';
+import { assertBudget, getUsage } from './lib/usage';
 import { browsableIssueIds, assertCanBrowse, canComment } from './lib/access';
 import { runSampleStep, getSampleState } from './lib/sample';
 
@@ -21,6 +22,7 @@ const jobQueue = new Queue({ key: 'muggle-translate' });
 const newJobId = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 async function startJob(kind, accountId, input) {
+  await assertBudget(); // refuse early, before queueing, once today's AI budget is spent
   const jobId = newJobId(kind);
   await kvs.set(`job:${jobId}`, { status: 'running', kind, accountId, at: Date.now() });
   await jobQueue.push({ body: { jobId, kind, accountId, input } });
@@ -150,7 +152,11 @@ panel.define('draftCorrection', async ({ payload, context }) => {
   const anchors = computeAnchors(raw);
   const drift = diffAnchors(statement.anchors, anchors);
   if (!drift.length) return { error: 'Nothing has changed since this update.' };
-  return startJob('correct', context.accountId, { statement, drift, current: { summary: raw.fields?.summary, ...anchors } });
+  try {
+    return await startJob('correct', context.accountId, { statement, drift, current: { summary: raw.fields?.summary, ...anchors } });
+  } catch (e) {
+    return { error: e.message || String(e) };
+  }
 });
 
 /** Posts a drafted (and possibly edited) correction and supersedes the old statement. */
@@ -217,6 +223,8 @@ page.define('getLedger', async ({ context }) => {
 });
 
 page.define('getSampleState', () => getSampleState());
+
+page.define('getUsage', () => getUsage());
 
 page.define('runSampleStep', async ({ payload, context }) => {
   try {
