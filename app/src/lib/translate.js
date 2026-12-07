@@ -24,7 +24,7 @@ const claimList = (description) => ({
   items: {
     type: 'object',
     properties: {
-      text: { type: 'string', description: 'One plain-language sentence.' },
+      text: { type: 'string', description: 'One short sentence in everyday words: no jargon, acronyms or code names.' },
       kind: {
         type: 'string',
         enum: ['confirmed', 'inferred'],
@@ -75,6 +75,27 @@ const TOOL = {
   },
 };
 
+/**
+ * Plain-language rules shared by the translation and correction prompts.
+ * The reader has never seen the code, the ticket or the team's shorthand.
+ */
+const PLAIN_LANGUAGE = `Plain language (most important):
+- Write for someone who has never seen code, Jira or this team's shorthand. If they would need to look a word up, do not use it.
+- Never put engineering terms, acronyms, product or protocol names, flag or config names, endpoints, metric names or code identifiers in a sentence. Say what the thing does for people instead. Examples:
+  "OAuth2 auth-code + PKCE" -> "a more secure way of signing in"
+  "refresh-token rotation" -> "keeping people signed in safely"
+  "behind the auth.pkce.enabled flag" -> "built, but switched off for now"
+  "p95 login time under 2.5 s" -> "almost every sign-in should take under 2.5 seconds"
+  "renew the IdP signing certificate and publish a new JWKS endpoint" -> "renew a security certificate the sign-in system relies on"
+  "SEC-12 penetration test finding" -> "a security review found a high-risk weakness"
+- Ticket and finding keys (like POP-6 or SEC-12) only right after a plain description of what they are, never on their own, and never in the title.
+- Jira statuses in everyday words: "To Do" -> "not started", "In Progress" -> "in progress", "Done" -> "finished". No team slang like "go/no-go", "scope item", "unblocked" or "rollout gate".
+- Keep every number, date and name of a person or team; explain units in everyday words.
+- Plain wording must keep the same meaning. Do not drop a fact that changes a decision, and do not soften a risk.
+- At most about 25 words per sentence. One idea per sentence.
+- The glossary is only for terms the reader will actually hear in meetings; keep it to 3 or fewer, each explained in everyday words.
+- Before submitting, reread every sentence as the reader and rewrite any word they would not use themselves.`;
+
 function systemPrompt(audienceKey) {
   const a = AUDIENCES[audienceKey];
   return `You are explain2. You translate technical Jira work for a non-technical reader without losing technical accuracy.
@@ -86,8 +107,10 @@ Rules:
 - Mark a sentence "confirmed" only if a cited source states it. Otherwise mark it "inferred".
 - Never invent business benefits, customer numbers, dates or commitments. If the sources do not say why the work matters, say that it is not documented and add it to missingContext.
 - Never include secrets, credentials, personal data or internal hostnames.
-- Short, plain sentences. Explain unavoidable technical terms in the glossary.
-- Respond only by calling submit_translation.`;
+- Write dates the way people say them ("4 January 2027"), never as 2027-01-04.
+- Respond only by calling submit_translation.
+
+${PLAIN_LANGUAGE}`;
 }
 
 function userPrompt(sources, gaps) {
@@ -190,7 +213,8 @@ export function ground(translation, sources) {
       return { text: humanDates(String(claim.text ?? '')), kind, sources: cited };
     });
   }
-  translation.title = humanDates(translation.title);
+  // Titles are for people, not trackers: drop a trailing "(POP-2)" the model sometimes adds.
+  translation.title = humanDates(String(translation.title ?? '')).replace(/\s*[(\[][A-Z][A-Z0-9]+-\d+[)\]]\s*$/, '').trim();
   translation.glossary = asList(translation.glossary).filter((g) => g && typeof g === 'object');
   translation.missingContext = asList(translation.missingContext).map(asText).filter(Boolean).map(humanDates);
   return { translation, stats };
@@ -296,7 +320,9 @@ export async function draftCorrection({ statement, drift, current }) {
       {
         role: 'system',
         content: `You are explain2. A stakeholder update about Jira work is no longer accurate. Write a correction for the same reader: ${a.label}. ${a.guidance}
-Rules: use only the facts given. Do not invent reasons, new dates or promises. If the reason for a change is not given, say it is being confirmed and add a question for the owner. Be calm and brief. Write dates the way people say them, e.g. "21 December 2026", never as 2026-12-21. Respond only by calling submit_correction.`,
+Rules: use only the facts given. Do not invent reasons, new dates or promises. If the reason for a change is not given, say it is being confirmed and add a question for the owner. Be calm and brief. Write dates the way people say them, e.g. "21 December 2026", never as 2026-12-21. Questions for the owner may use the team's terms; the message itself may not. Respond only by calling submit_correction.
+
+${PLAIN_LANGUAGE}`,
       },
       {
         role: 'user',
