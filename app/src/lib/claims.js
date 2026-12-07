@@ -257,3 +257,41 @@ export function compareClaim(claim, anchors) {
 export function checkClaims(claims, anchorsByKey, now = new Date()) {
   return (claims || []).map((c) => ({ ...c, check: compareClaim(c, anchorsByKey[c.issueKey]), checkedAt: now.toISOString() }));
 }
+
+/* ── Acting on a mismatch ─────────────────────────────────────────────────── */
+
+/**
+ * What "make Jira match the page" would change, or null when explain2 should
+ * not do it in one click (status and blockers need a person in Jira; a month
+ * or quarter is not a due date).
+ */
+export function jiraFixFor(claim) {
+  if (claim?.field === 'dueDate') {
+    const p = parseDateValue(claim.value);
+    return p?.precision === 'day' ? { field: 'dueDate', value: p.from, label: `Set the due date to ${humanDates(p.from)}` } : null;
+  }
+  if (claim?.field === 'release') return { field: 'release', value: claim.value, label: `Set the release to ${claim.value}` };
+  return null;
+}
+
+/** The release in a project's list that a page's wording refers to. */
+export const findVersion = (versions, name) => (versions || []).find((v) => releaseToken(v.name) === releaseToken(name)) || null;
+
+/** The suggested page comment, filled in by code from the claim and Jira. */
+export function correctionText(claim, summary) {
+  const what = summary ? `${claim.issueKey} (${summary})` : claim.issueKey;
+  return (
+    `This page says “${claim.quote}” about ${what}, ` +
+    `but Jira now records ${fieldLabel(claim.field).toLowerCase()}: ${claim.check?.jira}. ` +
+    'Could the page be updated, or Jira corrected if the page is right?'
+  );
+}
+
+/** Ids of claims that did not mismatch before and do now, leaving out ignored ones. */
+export function newMismatches(before, after, dismissed = {}) {
+  const was = new Map((before || []).map((c) => [c.id, c.check?.state]));
+  return (after || []).filter((c) => c.check?.state === 'mismatch' && was.has(c.id) && was.get(c.id) !== 'mismatch' && !dismissed[c.id]).map((c) => c.id);
+}
+
+/** Plain text and HTML for a page Storage-format comment. */
+export const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

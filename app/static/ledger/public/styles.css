@@ -286,6 +286,27 @@ button:focus-visible, a:focus-visible {
 .link-btn--quiet { color: var(--ink-faint); }
 .empty--left { text-align: left; padding: 8px 0; }
 
+/* Mismatch actions */
+.act-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
+.act-row__q { color: var(--ink-soft); margin-right: 2px; }
+.act-row .muted { font-size: 13px; color: var(--ink-faint); }
+.btn--subtle { background: var(--paper); color: var(--ink); border: 1px solid var(--line); padding: 5px 12px; font-size: 13px; }
+.btn--subtle:hover { background: var(--paper-sunk); }
+.act-box { margin-top: 10px; padding: 12px; border-radius: 8px; background: var(--paper); border: 1px solid var(--line); }
+.act-box__q { margin: 0; }
+.act-box__text {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  resize: vertical;
+}
+.flagged { margin: 8px 0 0; font-size: 13px; color: var(--ink-soft); }
+
 /* States ------------------------------------------------------------------ */
 .empty {
   color: var(--ink-soft);

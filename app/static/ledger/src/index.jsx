@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke, router, view } from '@forge/bridge';
 import { humanDates } from '../../../src/lib/dates';
+import { correctionText } from '../../../src/lib/claims';
 
 /*
  * The explain2 ledger, written for the people who read updates rather than the
@@ -284,13 +285,116 @@ async function waitForJob(jobId) {
   throw new Error('This took too long. Try again.');
 }
 
-function ClaimRow({ c, siteUrl }) {
-  const bad = c.check?.state === 'mismatch';
+/** The three things a person can do about a statement that no longer matches Jira. */
+function MismatchActions({ p, c, siteUrl, onPages }) {
+  const [mode, setMode] = useState(null); // comment | jira
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const run = async (method, extra = {}) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await invoke(method, { pageId: p.pageId, claimId: c.id, ...extra });
+      if (res?.error) throw new Error(res.error);
+      setMode(null);
+      onPages(res.pages);
+    } catch (e) {
+      setError(e.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (mode === 'comment') {
+    return (
+      <div className="act-box">
+        <label className="label" htmlFor={`msg-${c.id}`}>
+          Comment to add to the page (you can edit it)
+        </label>
+        <textarea id={`msg-${c.id}`} className="act-box__text" rows={4} value={message} onChange={(e) => setMessage(e.target.value)} disabled={busy} />
+        <div className="act-row">
+          <button className="btn btn--primary" onClick={() => run('commentOnPage', { message })} disabled={busy || !message.trim()}>
+            {busy ? 'Adding…' : 'Add comment to the page'}
+          </button>
+          <button className="link-btn" onClick={() => setMode(null)} disabled={busy}>
+            Cancel
+          </button>
+          <span className="muted">The page text is not changed. Its author sees the comment.</span>
+        </div>
+        {error && <p className="error">{error}</p>}
+      </div>
+    );
+  }
+
+  if (mode === 'jira') {
+    return (
+      <div className="act-box">
+        <p className="act-box__q">
+          {c.fix.label} on {c.issueKey}? This changes the ticket in Jira for everyone.
+        </p>
+        <div className="act-row">
+          <button className="btn btn--primary" onClick={() => run('fixJira')} disabled={busy}>
+            {busy ? 'Changing…' : 'Yes, change Jira'}
+          </button>
+          <button className="link-btn" onClick={() => setMode(null)} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {c.flag && (
+        <p className="flagged">
+          Comment added to the page {fmtDate(c.flag.at)}.{' '}
+          {c.flag.url && (
+            <a href={c.flag.url} onClick={(e) => { e.preventDefault(); router.open(c.flag.url); }}>
+              See comment
+            </a>
+          )}
+        </p>
+      )}
+      <div className="act-row">
+        <span className="act-row__q">Which is out of date?</span>
+        <button
+          className="btn btn--subtle"
+          onClick={() => {
+            setMessage(correctionText(c)); // no ticket title: those are written for engineers
+            setMode('comment');
+          }}
+        >
+          The page
+        </button>
+        {c.fix ? (
+          <button className="btn btn--subtle" onClick={() => setMode('jira')}>
+            Jira
+          </button>
+        ) : (
+          <button className="btn btn--subtle" onClick={() => router.navigate(`/browse/${c.issueKey}`)}>
+            Jira: open {c.issueKey}
+          </button>
+        )}
+        <button className="link-btn link-btn--quiet" onClick={() => run('ignoreClaim')} disabled={busy}>
+          Ignore
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+    </>
+  );
+}
+
+function ClaimRow({ p, c, siteUrl, onPages }) {
+  const bad = c.check?.state === 'mismatch' && !c.dismissed;
   return (
     <li className={`claim ${bad ? 'claim--bad' : ''}`}>
       <div className="claim__head">
-        <Pill tone={bad ? 'bad' : c.check?.state === 'match' ? 'good' : 'quiet'}>
-          {bad ? "Doesn't match Jira" : c.check?.state === 'match' ? 'Matches Jira' : 'Could not check'}
+        <Pill tone={bad ? 'bad' : c.dismissed ? 'quiet' : c.check?.state === 'match' ? 'good' : 'quiet'}>
+          {c.dismissed ? 'Ignored' : bad ? "Doesn't match Jira" : c.check?.state === 'match' ? 'Matches Jira' : 'Could not check'}
         </Pill>
         <span className="claim__field">{FIELD[c.field] || c.field}</span>
         <span className="card__issue">
@@ -298,7 +402,7 @@ function ClaimRow({ c, siteUrl }) {
         </span>
       </div>
       <blockquote className="claim__quote">“{c.quote}”</blockquote>
-      {bad && (
+      {c.check?.state === 'mismatch' && (
         <p className="claim__sides">
           <span>
             <span className="label">The page says</span>
@@ -310,16 +414,23 @@ function ClaimRow({ c, siteUrl }) {
           </span>
         </p>
       )}
+      {bad && <MismatchActions p={p} c={c} siteUrl={siteUrl} onPages={onPages} />}
+      {c.dismissed && (
+        <button className="link-btn" onClick={() => invoke('ignoreClaim', { pageId: p.pageId, claimId: c.id, undo: true }).then((r) => r?.pages && onPages(r.pages))}>
+          Stop ignoring
+        </button>
+      )}
     </li>
   );
 }
 
-function PageCard({ p, siteUrl, onRemoved }) {
+function PageCard({ p, siteUrl, onRemoved, onPages }) {
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState(null);
   const claims = p.claims || [];
-  const bad = claims.filter((c) => c.check?.state === 'mismatch');
-  const rest = claims.filter((c) => c.check?.state !== 'mismatch');
+  const bad = claims.filter((c) => c.check?.state === 'mismatch' && !c.dismissed);
+  const rest = claims.filter((c) => !(c.check?.state === 'mismatch' && !c.dismissed));
+  const ignored = claims.filter((c) => c.dismissed).length;
   const tone = bad.length ? 'bad' : claims.length ? 'good' : 'quiet';
 
   const remove = async () => {
@@ -353,15 +464,17 @@ function PageCard({ p, siteUrl, onRemoved }) {
       ) : (
         <ul className="claims">
           {bad.map((c) => (
-            <ClaimRow key={c.id} c={c} siteUrl={siteUrl} />
+            <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} />
           ))}
-          {(showAll || !bad.length) && rest.map((c) => <ClaimRow key={c.id} c={c} siteUrl={siteUrl} />)}
+          {(showAll || !bad.length) && rest.map((c) => <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} />)}
         </ul>
       )}
       <div className="card__foot card__actions">
         {bad.length > 0 && rest.length > 0 && (
           <button className="link-btn" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>
-            {showAll ? 'Hide the statements that match' : `${rest.length} more ${rest.length === 1 ? 'statement matches' : 'statements match'} Jira`}
+            {showAll
+              ? 'Hide the other statements'
+              : `${rest.length - ignored} more ${rest.length - ignored === 1 ? 'statement matches' : 'statements match'} Jira${ignored ? `, ${ignored} ignored` : ''}`}
           </button>
         )}
         <button className="link-btn link-btn--quiet" onClick={remove}>
@@ -413,7 +526,7 @@ function PagesSection({ siteUrl, refreshKey }) {
     setBusy(null);
   };
 
-  const mismatches = (pages || []).reduce((n, p) => n + (p.claims || []).filter((c) => c.check?.state === 'mismatch').length, 0);
+  const mismatches = (pages || []).reduce((n, p) => n + (p.claims || []).filter((c) => c.check?.state === 'mismatch' && !c.dismissed).length, 0);
 
   return (
     <section className="pages">
@@ -461,7 +574,7 @@ function PagesSection({ siteUrl, refreshKey }) {
       ) : (
         <div className="cards">
           {pages.map((p) => (
-            <PageCard key={p.pageId} p={p} siteUrl={siteUrl} onRemoved={() => load()} />
+            <PageCard key={p.pageId} p={p} siteUrl={siteUrl} onRemoved={() => load()} onPages={setPages} />
           ))}
         </div>
       )}

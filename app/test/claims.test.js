@@ -11,6 +11,10 @@ import {
   compareClaim,
   statusWord,
   checkClaims,
+  jiraFixFor,
+  findVersion,
+  correctionText,
+  newMismatches,
 } from '../src/lib/claims';
 
 const SITE = 'https://example.atlassian.net';
@@ -211,4 +215,36 @@ test('checkClaims stamps every claim with its result', () => {
   const out = checkClaims([{ issueKey: 'POP-2', field: 'status', value: 'in progress' }], { 'POP-2': anchors() }, now);
   assert.equal(out[0].check.state, 'match');
   assert.equal(out[0].checkedAt, '2026-12-06T09:00:00.000Z');
+});
+
+/* ── Acting on a mismatch ─────────────────────────────────────────────── */
+
+test('one-click Jira fixes only for an exact date or a release', () => {
+  assert.deepEqual(jiraFixFor({ field: 'dueDate', value: '2027-01-04' }), { field: 'dueDate', value: '2027-01-04', label: 'Set the due date to 4 January 2027' });
+  assert.equal(jiraFixFor({ field: 'dueDate', value: '2027-01' }), null); // a month is not a due date
+  assert.equal(jiraFixFor({ field: 'release', value: 'Release 2.4' }).label, 'Set the release to Release 2.4');
+  assert.equal(jiraFixFor({ field: 'status', value: 'done' }), null);
+  assert.equal(jiraFixFor({ field: 'blocked', value: 'not blocked' }), null);
+});
+
+test('finds the project release the page means', () => {
+  const versions = [{ id: '1', name: 'Release 2.4' }, { id: '2', name: 'Release 2.5' }];
+  assert.equal(findVersion(versions, 'v2.5').id, '2');
+  assert.equal(findVersion(versions, 'Release 3.0'), null);
+});
+
+test('the suggested page comment quotes the page and states what Jira records', () => {
+  const c = { issueKey: 'POP-2', field: 'blocked', quote: 'Nothing is blocking it.', check: { jira: 'blocked by POP-6' } };
+  assert.equal(
+    correctionText(c, 'Safer sign-in'),
+    'This page says “Nothing is blocking it.” about POP-2 (Safer sign-in), but Jira now records blocked: blocked by POP-6. Could the page be updated, or Jira corrected if the page is right?'
+  );
+});
+
+test('only statements that newly stop matching trigger a notification', () => {
+  const at = (id, state) => ({ id, check: { state } });
+  const before = [at('a', 'match'), at('b', 'mismatch'), at('c', 'match'), at('d', 'unknown')];
+  const after = [at('a', 'mismatch'), at('b', 'mismatch'), at('c', 'mismatch'), at('d', 'mismatch'), at('e', 'mismatch')];
+  // b was already wrong, c is ignored, e is new on the page (its author just wrote it)
+  assert.deepEqual(newMismatches(before, after, { c: { by: 'x' } }), ['a', 'd']);
 });

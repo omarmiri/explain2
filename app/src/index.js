@@ -10,10 +10,24 @@ import { translationToAdf, correctionToAdf, postComment } from './lib/publish';
 import { getIssueRaw } from './lib/context';
 import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
-import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin } from './lib/access';
+import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey } from './lib/access';
 import { runSampleStep, getSampleState } from './lib/sample';
 import { pageIdFrom } from './lib/claims';
-import { prepareWatch, readAndCheckPage, recheckPage, watchedFor, getWatched, allWatched, pageIdsForIssue, pageVersion, unwatch } from './lib/pages';
+import {
+  prepareWatch,
+  readAndCheckPage,
+  recheckPage,
+  watchedFor,
+  getWatched,
+  allWatched,
+  pageIdsForIssue,
+  pageVersion,
+  unwatch,
+  dismissClaim,
+  commentOnPage,
+  fixJira,
+  mentionsOf,
+} from './lib/pages';
 
 /*
  * Slow model calls run in an async consumer (long timeout). Resolvers do the
@@ -208,6 +222,13 @@ panel.define('publishCorrection', async ({ payload, context }) => {
   }
 });
 
+/** Watched pages that say something about this ticket. */
+panel.define('getMentions', async ({ context }) => {
+  const issueKey = context.extension?.issue?.key;
+  if (!issueKey || !(await canBrowseKey(context.accountId, issueKey))) return [];
+  return mentionsOf(issueKey, context.accountId);
+});
+
 export const panelHandler = panel.getDefinitions();
 
 /* ═══ Ledger page ═══════════════════════════════════════════════════════════ */
@@ -258,6 +279,22 @@ page.define('recheckPages', async ({ context }) => {
   }
   return watchedFor(context.accountId);
 });
+
+/** Runs one of the mismatch actions and returns the refreshed list of pages. */
+const pageAction = (fn) => async ({ payload, context }) => {
+  try {
+    await fn(String(payload?.pageId || ''), String(payload?.claimId || ''), payload, context.accountId);
+    return { pages: await watchedFor(context.accountId) };
+  } catch (e) {
+    if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
+    console.error('page action failed', e);
+    return { error: e.message || String(e) };
+  }
+};
+
+page.define('ignoreClaim', pageAction((pageId, claimId, p, who) => dismissClaim(pageId, claimId, who, Boolean(p?.undo))));
+page.define('commentOnPage', pageAction((pageId, claimId, p, who) => commentOnPage(pageId, claimId, p?.message, who)));
+page.define('fixJira', pageAction((pageId, claimId, p, who) => fixJira(pageId, claimId, who)));
 
 /** Stops watching. Allowed for whoever started watching it, or a Jira admin. */
 page.define('unwatchPage', async ({ payload, context }) => {

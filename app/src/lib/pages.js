@@ -4,8 +4,22 @@ import { llmChat } from './usage';
 import { MODEL, extractArguments } from './translate';
 import { computeAnchors } from './anchors';
 import { getIssueRaw } from './context';
-import { canReadPage, browsableIssueIds } from './access';
-import { FIELDS, STATUSES, BLOCKED, storageToText, extractIssueKeys, verifyClaims, checkClaims } from './claims';
+import { canReadPage, browsableIssueIds, canBrowseKey, canEditPage, canEditIssue } from './access';
+import { humanDates } from './dates';
+import {
+  FIELDS,
+  STATUSES,
+  BLOCKED,
+  storageToText,
+  extractIssueKeys,
+  verifyClaims,
+  checkClaims,
+  jiraFixFor,
+  findVersion,
+  newMismatches,
+  fieldLabel,
+  escapeHtml,
+} from './claims';
 
 /*
  * Watched Confluence pages.
@@ -220,11 +234,19 @@ export async function readAndCheckPage(pageId, addedBy) {
     tickets: Object.fromEntries(Object.entries(tickets).map(([k, t]) => [k, { id: t.id, summary: t.summary }])),
     claims: checkClaims(claims, anchors),
     rejected: rejected.length,
+    // Decisions people made about claims survive a re-read when the claim is still on the page.
+    dismissed: keepFor(existing?.dismissed, claims),
+    flags: keepFor(existing?.flags, claims),
+    history: existing?.history || [],
     readAt: new Date().toISOString(),
     checkedAt: new Date().toISOString(),
   };
-  return saveWatched(record, existing?.issueKeys || []);
+  const saved = await saveWatched(record, existing?.issueKeys || []);
+  if (existing) await notifyMismatches(saved, newMismatches(existing.claims, saved.claims, saved.dismissed));
+  return saved;
 }
+
+const keepFor = (map, claims) => Object.fromEntries(Object.entries(map || {}).filter(([id]) => claims.some((c) => c.id === id)));
 
 /** Re-checks a page's claims against Jira as it is now. Code only, no AI. */
 export async function recheckPage(record) {
@@ -239,6 +261,7 @@ export async function recheckPage(record) {
     console.log(`page ${record.pageId}: mismatches ${was} → ${now}`);
   }
   await kvs.set(`${PAGE}${record.pageId}`, updated);
+  if (changed) await notifyMismatches(updated, newMismatches(record.claims, claims, record.dismissed));
   return updated;
 }
 
@@ -264,9 +287,158 @@ export async function watchedFor(accountId) {
     out.push({
       ...p,
       issueKeys: p.issueKeys.filter((k) => visibleKeys.has(k)),
-      claims: (p.claims || []).filter((c) => visibleKeys.has(c.issueKey)),
+      claims: (p.claims || [])
+        .filter((c) => visibleKeys.has(c.issueKey))
+        .map((c) => ({ ...c, dismissed: p.dismissed?.[c.id] || null, flag: p.flags?.[c.id] || null, fix: jiraFixFor(c) })),
+      history: undefined,
       tickets: Object.fromEntries(Object.entries(p.tickets || {}).filter(([k]) => visibleKeys.has(k))),
     });
   }
   return out.sort((a, b) => String(b.checkedAt).localeCompare(String(a.checkedAt)));
+}
+
+/* ── Telling the page's owner ─────────────────────────────────────────────── */
+
+/**
+ * Emails the person who last edited the page, and whoever asked explain2 to
+ * watch it, when a statement that matched Jira stops matching. Uses Jira's
+ * issue notification, so only people who can see the ticket get it. Failures
+ * are logged, never fatal.
+ */
+async function notifyMismatches(record, claimIds) {
+  if (!claimIds.length) return;
+  const recipients = [...new Set([record.authorId, record.addedBy].filter(Boolean))];
+  for (const id of claimIds) {
+    const c = record.claims.find((x) => x.id === id);
+    if (!c) continue;
+    const to = [];
+    for (const accountId of recipients) if (await canBrowseKey(accountId, c.issueKey)) to.push({ accountId });
+    if (!to.length) continue;
+    const text =
+      `The Confluence page "${record.title}" says "${c.quote}". ` +
+      `Jira now records ${fieldLabel(c.field).toLowerCase()} for ${c.issueKey}: ${c.check?.jira}. ` +
+      `Open the explain2 page in Jira to update the page, correct Jira, or ignore it. Page: ${record.url}`;
+    try {
+      const res = await api.asApp().requestJira(route`/rest/api/3/issue/${c.issueKey}/notify`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject: `explain2: "${record.title}" no longer matches ${c.issueKey}`,
+          textBody: text,
+          htmlBody: `<p>${escapeHtml(text).replace(escapeHtml(record.url), `<a href="${escapeHtml(record.url)}">${escapeHtml(record.url)}</a>`)}</p>`,
+          to: { users: to },
+        }),
+      });
+      console.log(`notify ${record.pageId} ${id}: HTTP ${res.status} to ${to.length}`);
+    } catch (e) {
+      console.warn(`notify ${record.pageId} ${id} failed: ${e.message}`);
+    }
+  }
+}
+
+/* ── What a person can do about a mismatch ────────────────────────────────── */
+
+async function claimFor(pageId, claimId, accountId) {
+  const record = await getWatched(pageId);
+  const claim = record?.claims?.find((c) => c.id === claimId);
+  if (!record || !claim) throw new Error('That statement is no longer on the page. Check again.');
+  if (!(await canReadPage(accountId, pageId))) throw new Error('You cannot read that page.');
+  if (!(await canBrowseKey(accountId, claim.issueKey))) throw new Error('You cannot see that ticket.');
+  return { record, claim };
+}
+
+async function saveWithHistory(record, entry) {
+  const updated = { ...record, history: [...(record.history || []), { ...entry, at: new Date().toISOString() }].slice(-50) };
+  await kvs.set(`${PAGE}${record.pageId}`, updated);
+  return updated;
+}
+
+async function displayName(accountId) {
+  try {
+    const res = await api.asApp().requestJira(route`/rest/api/3/user?accountId=${accountId}`, { headers: { Accept: 'application/json' } });
+    return res.ok ? (await res.json()).displayName : null;
+  } catch {
+    return null;
+  }
+}
+
+/** "Ignore": the statement stays listed under ignored, and no one is notified about it. */
+export async function dismissClaim(pageId, claimId, accountId, undo = false) {
+  const { record } = await claimFor(pageId, claimId, accountId);
+  const dismissed = { ...(record.dismissed || {}) };
+  if (undo) delete dismissed[claimId];
+  else dismissed[claimId] = { by: accountId, at: new Date().toISOString() };
+  return saveWithHistory({ ...record, dismissed }, { by: accountId, claimId, action: undo ? 'unignore' : 'ignore' });
+}
+
+/**
+ * "The page is out of date": posts the (possibly edited) note as a comment on
+ * the page, only for people allowed to edit it. The page itself is not changed.
+ */
+export async function commentOnPage(pageId, claimId, message, accountId) {
+  const { record, claim } = await claimFor(pageId, claimId, accountId);
+  if (claim.check?.state !== 'mismatch') throw new Error('That statement matches Jira again. Nothing to correct.');
+  if (!(await canEditPage(accountId, pageId))) throw new Error('Only people who can edit the page can post a correction on it.');
+  const text = String(message || '').trim();
+  if (!text) throw new Error('The note is empty.');
+  const who = (await displayName(accountId)) || 'someone';
+  const body =
+    text
+      .split(/\n{2,}/)
+      .map((para) => `<p>${escapeHtml(para).replace(/\n/g, '<br/>')}</p>`)
+      .join('') + `<p><em>Posted by ${escapeHtml(who)} with explain2, ${escapeHtml(humanDates(new Date().toISOString().slice(0, 10)))}.</em></p>`;
+  const res = await api.asApp().requestConfluence(route`/wiki/rest/api/content`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'comment', container: { id: pageId, type: 'page' }, body: { storage: { value: body, representation: 'storage' } } }),
+  });
+  if (!res.ok) throw new Error(`Could not add the comment (HTTP ${res.status}).`);
+  const comment = await res.json();
+  const url = `${comment._links?.base || ''}${comment._links?.webui || ''}`;
+  const flags = { ...(record.flags || {}), [claimId]: { by: accountId, at: new Date().toISOString(), url } };
+  return saveWithHistory({ ...record, flags }, { by: accountId, claimId, action: 'comment', url });
+}
+
+/**
+ * "Jira is out of date": sets the due date or release to what the page says,
+ * only for people allowed to edit the ticket, then re-checks the page.
+ */
+export async function fixJira(pageId, claimId, accountId) {
+  const { record, claim } = await claimFor(pageId, claimId, accountId);
+  const fix = jiraFixFor(claim);
+  if (!fix) throw new Error('explain2 cannot change this in one click. Open the ticket in Jira.');
+  if (claim.check?.state !== 'mismatch') throw new Error('Jira already matches the page.');
+  if (!(await canEditIssue(accountId, claim.issueKey))) throw new Error(`You do not have permission to edit ${claim.issueKey}.`);
+
+  let fields;
+  if (fix.field === 'dueDate') fields = { duedate: fix.value };
+  else {
+    const project = claim.issueKey.split('-')[0];
+    const res = await api.asApp().requestJira(route`/rest/api/3/project/${project}/versions`, { headers: { Accept: 'application/json' } });
+    const version = findVersion(res.ok ? await res.json() : [], fix.value);
+    if (!version) throw new Error(`There is no release called "${fix.value}" in ${project}.`);
+    fields = { fixVersions: [{ id: version.id }] };
+  }
+  const res = await api.asApp().requestJira(route`/rest/api/3/issue/${claim.issueKey}`, {
+    method: 'PUT',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields }),
+  });
+  if (!res.ok) throw new Error(`Jira did not accept the change (HTTP ${res.status}).`);
+  const logged = await saveWithHistory(record, { by: accountId, claimId, action: 'jira', change: fix.label });
+  // The app's own edit does not fire the issue trigger for this app, so check now.
+  return recheckPage(logged);
+}
+
+/** Watched pages that mention one ticket, with only that ticket's statements. For the issue panel. */
+export async function mentionsOf(issueKey, accountId) {
+  const out = [];
+  for (const pageId of await pageIdsForIssue(issueKey)) {
+    const p = await getWatched(pageId);
+    if (!p || !(await canReadPage(accountId, pageId))) continue;
+    const claims = (p.claims || []).filter((c) => c.issueKey === issueKey && !p.dismissed?.[c.id]);
+    if (!claims.length) continue;
+    out.push({ pageId, title: p.title, url: p.url, claims: claims.map((c) => ({ id: c.id, field: c.field, quote: c.quote, check: c.check })) });
+  }
+  return out;
 }

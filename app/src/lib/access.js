@@ -119,3 +119,29 @@ export async function canReadPage(accountId, pageId) {
     return false;
   }
 }
+
+/** True if the user may edit the Confluence page (required to post a correction on it). */
+export async function canEditPage(accountId, pageId) {
+  try {
+    const res = await api.asApp().requestConfluence(route`/wiki/rest/api/content/${pageId}/permission/check`, {
+      method: 'POST',
+      headers: json,
+      body: JSON.stringify({ subject: { type: 'user', identifier: accountId }, operation: 'update' }),
+    });
+    return res.ok && (await res.json()).hasPermission === true;
+  } catch {
+    return false;
+  }
+}
+
+/** True if the user may edit the issue's fields. */
+export async function canEditIssue(accountId, issueKey) {
+  try {
+    const users = await jiraGet(
+      route`/rest/api/3/user/permission/search?permissions=EDIT_ISSUES&issueKey=${issueKey}&accountId=${accountId}&maxResults=1`
+    );
+    return includesUser(users, accountId);
+  } catch {
+    return false;
+  }
+}

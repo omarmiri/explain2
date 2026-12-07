@@ -372,6 +372,53 @@ function Share({ result, onShare, state, error }) {
 
 /* ── The panel ───────────────────────────────────────────────────────────── */
 
+/** The explain2 page in Jira's Apps menu (global page), from this module's context. */
+async function explain2PagePath() {
+  const ctx = await view.getContext();
+  const appId = String(ctx?.localId || '').match(/extension\/([0-9a-f-]{36})\//)?.[1];
+  return appId && ctx?.environmentId ? `/jira/apps/${appId}/${ctx.environmentId}` : null;
+}
+
+/** Watched Confluence pages that say something about this ticket that Jira no longer supports. */
+function Mentions() {
+  const [mentions, setMentions] = useState([]);
+  useEffect(() => {
+    invoke('getMentions').then((m) => setMentions(Array.isArray(m) ? m : [])).catch(() => {});
+  }, []);
+  const bad = mentions.flatMap((m) => m.claims.filter((c) => c.check?.state === 'mismatch').map((c) => ({ ...c, page: m })));
+  if (!mentions.length) return null;
+  if (!bad.length) {
+    return (
+      <p className="ok">
+        <span className="ok__dot" aria-hidden="true" />
+        {mentions.length === 1 ? `“${mentions[0].title}” still matches this ticket.` : `${mentions.length} watched pages still match this ticket.`}
+      </p>
+    );
+  }
+  const open = async () => {
+    const path = await explain2PagePath();
+    if (path) router.navigate(path);
+  };
+  return (
+    <section className="alert alert--bad mention">
+      <div className="alert__top">
+        <strong>{bad.length === 1 ? 'A page no longer matches this ticket' : `${bad.length} statements on pages no longer match this ticket`}</strong>
+      </div>
+      {bad.map((c) => (
+        <p key={`${c.page.pageId}-${c.id}`} className="small">
+          <a href={c.page.url} onClick={(e) => { e.preventDefault(); router.open(c.page.url); }}>
+            {c.page.title}
+          </a>{' '}
+          says “{c.quote}” Jira records <strong>{c.check.jira}</strong>.
+        </p>
+      ))}
+      <button className="link-btn" onClick={open}>
+        Decide which is right on the explain2 page
+      </button>
+    </section>
+  );
+}
+
 function App() {
   const [audiences, setAudiences] = useState([]);
   const [audience, setAudience] = useState('product-manager');
@@ -444,6 +491,7 @@ function App() {
 
   return (
     <main className="panel">
+      <Mentions />
       {stale.map((s) => (
         <StaleUpdate key={s.id} statement={s} onCorrected={loadStatements} />
       ))}
