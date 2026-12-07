@@ -1,7 +1,7 @@
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { isJiraAdmin } from './access';
-import { getIssueRaw, siteUrlFrom } from './context';
+import { getIssueRaw, getSiteUrl } from './context';
 import { computeAnchors } from './anchors';
 import { humanDates } from './dates';
 
@@ -362,10 +362,9 @@ async function stepStatusPage() {
   const keys = state?.issues;
   if (!keys?.auth) throw new Error('Create the Jira issues first.');
   const facts = {};
-  let site = '';
+  const site = await getSiteUrl();
   for (const id of ['auth', 'redis', 'eligibility', 'webhooks']) {
     const raw = await getIssueRaw(keys[id]);
-    site = site || siteUrlFrom(raw);
     facts[keys[id]] = computeAnchors(raw);
   }
   const body = statusPage(site, keys, facts);

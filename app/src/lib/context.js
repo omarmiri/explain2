@@ -121,12 +121,21 @@ function describeIssue(issue, siteUrl, allowed) {
   };
 }
 
-export function siteUrlFrom(issue) {
+/**
+ * The site's own address (https://example.atlassian.net). Calls made as the
+ * app return `self` links on api.atlassian.com, which people cannot open, so
+ * the address comes from Jira's server info instead.
+ */
+let siteUrlCache;
+export async function getSiteUrl() {
+  if (siteUrlCache) return siteUrlCache;
   try {
-    return new URL(issue.self).origin;
+    const res = await api.asApp().requestJira(route`/rest/api/3/serverInfo`, { headers: { Accept: 'application/json' } });
+    if (res.ok) siteUrlCache = String((await res.json()).baseUrl || '').replace(/\/$/, '');
   } catch {
-    return '';
+    // fall through
   }
+  return siteUrlCache || '';
 }
 
 async function cqlSearch(cql, limit) {
@@ -199,7 +208,7 @@ export async function buildContext(issueKey, accountId) {
   const allowed = await browsableIssueIds(accountId, relatedIds);
   if (!allowed.has(String(raw.id))) throw new Error('You do not have permission to view this issue.');
 
-  const siteUrl = siteUrlFrom(raw);
+  const siteUrl = await getSiteUrl();
   const issue = describeIssue(raw, siteUrl, allowed);
 
   const sources = [

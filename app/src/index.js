@@ -347,6 +347,7 @@ async function queueReread(record) {
 /** A watched page was edited: its claims may have changed, so read it again. */
 export async function pageUpdated(event) {
   const pageId = String(event?.content?.id || event?.page?.id || '');
+  console.log(`page event: ${pageId || 'no id'} (${Object.keys(event || {}).join(', ')})`);
   const record = pageId && (await getWatched(pageId));
   if (!record) return;
   const version = event?.content?.version?.number || (await pageVersion(pageId));
