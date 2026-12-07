@@ -307,6 +307,13 @@ button:focus-visible, a:focus-visible {
 }
 .flagged { margin: 8px 0 0; font-size: 13px; color: var(--ink-soft); }
 
+/* Test-set results */
+.eval { margin-top: 28px; padding: 14px 16px; border-radius: var(--radius); background: var(--paper-sunk); font-size: 14px; color: var(--ink-soft); }
+.eval h3 { margin: 0 0 4px; font-size: 14px; color: var(--ink); }
+.eval p { margin: 0; max-width: 70ch; }
+.eval__notes { margin: 10px 0 0; padding-left: 18px; font-size: 13px; }
+.eval__notes li { margin: 4px 0; }
+
 /* States ------------------------------------------------------------------ */
 .empty {
   color: var(--ink-soft);

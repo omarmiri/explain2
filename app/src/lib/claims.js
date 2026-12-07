@@ -89,6 +89,7 @@ export const normalise = (s) =>
     .replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-')
     .replace(/…/g, '...')
+    .replace(/\s*\|\s*/g, ' ') // table cells: a quote may run across them
     .replace(/\s+/g, ' ')
     .trim();
 

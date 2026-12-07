@@ -486,6 +486,88 @@ function PageCard({ p, siteUrl, onRemoved, onPages }) {
   );
 }
 
+/**
+ * How well explain2 reads pages, measured on a labelled test set. Shown to
+ * everyone; Jira admins can run it again.
+ */
+function EvalLine() {
+  const [state, setState] = useState(null);
+  const [running, setRunning] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    invoke('getEval').then(setState).catch(() => {});
+  }, []);
+
+  const run = async () => {
+    setRunning(true);
+    setError(null);
+    try {
+      const res = await invoke('runEval');
+      if (res?.error) throw new Error(res.error);
+      await waitForJob(res.jobId);
+      setState(await invoke('getEval'));
+      setOpen(true);
+    } catch (e) {
+      setError(e.message || String(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  if (!state) return null;
+  const s = state.last?.summary;
+  const results = state.last?.results || [];
+  const notes = results.filter((r) => r.missed.length || r.extra.length || r.error);
+  return (
+    <section className="eval">
+      <h3>How well explain2 reads pages</h3>
+      {s ? (
+        <p>
+          On {s.cases} test pages written by hand, explain2 found <strong>{s.matched} of {s.expected}</strong> statements ({s.recall}%)
+          {s.extra ? (
+            <>
+              {' '}and listed <strong>{s.extra}</strong> that were not there
+            </>
+          ) : (
+            <> and listed none that were not there</>
+          )}
+          . The pages also hold {s.decoys} decoys (old plans, goals, meeting dates); code threw out {s.droppedByCode}{' '}
+          {s.droppedByCode === 1 ? 'statement' : 'statements'} whose quote or value did not check out. Last run {fmtDate(state.last.at)}.
+        </p>
+      ) : (
+        <p>Not measured yet.</p>
+      )}
+      <div className="act-row">
+        {notes.length > 0 && (
+          <button className="link-btn" onClick={() => setOpen(!open)} aria-expanded={open}>
+            {open ? 'Hide the details' : `What it got wrong (${notes.length} ${notes.length === 1 ? 'page' : 'pages'})`}
+          </button>
+        )}
+        {state.canRun && (
+          <button className="btn btn--subtle" onClick={run} disabled={running}>
+            {running ? 'Reading the test pages… (about a minute)' : s ? 'Run the checks again' : 'Run the checks'}
+          </button>
+        )}
+      </div>
+      {open && notes.length > 0 && (
+        <ul className="eval__notes">
+          {notes.map((r) => (
+            <li key={r.id}>
+              <strong>{r.id}</strong>
+              {r.error && <span className="error"> {r.error}</span>}
+              {r.missed.length > 0 && <span> missed: {r.missed.join('; ')}.</span>}
+              {r.extra.length > 0 && <span> not on the page: {r.extra.join('; ')}.</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
 function PagesSection({ siteUrl, refreshKey }) {
   const [pages, setPages] = useState(null);
   const [link, setLink] = useState('');
@@ -578,6 +660,7 @@ function PagesSection({ siteUrl, refreshKey }) {
           ))}
         </div>
       )}
+      <EvalLine />
     </section>
   );
 }

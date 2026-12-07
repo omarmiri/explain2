@@ -12,7 +12,8 @@ import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
 import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey } from './lib/access';
 import { runSampleStep, getSampleState } from './lib/sample';
-import { pageIdFrom } from './lib/claims';
+import { runEval, lastEval } from './lib/evalrun';
+import { pageIdFrom, jiraSays } from './lib/claims';
 import {
   prepareWatch,
   readAndCheckPage,
@@ -280,6 +281,19 @@ page.define('recheckPages', async ({ context }) => {
   return watchedFor(context.accountId);
 });
 
+/* How well explain2 reads pages: the last test-set run, and (for admins) a new one */
+
+page.define('getEval', async ({ context }) => ({ last: (await lastEval()) || null, canRun: await isJiraAdmin(context.accountId) }));
+
+page.define('runEval', async ({ context }) => {
+  if (!(await isJiraAdmin(context.accountId))) return { error: 'Only Jira administrators can run the checks.' };
+  try {
+    return await startJob('eval', context.accountId, {});
+  } catch (e) {
+    return { error: e.message || String(e) };
+  }
+});
+
 /** Runs one of the mismatch actions and returns the refreshed list of pages. */
 const pageAction = (fn) => async ({ payload, context }) => {
   try {
@@ -329,6 +343,7 @@ export async function translateWorker(event) {
   try {
     let result;
     if (kind === 'correct') result = await draftCorrection(input);
+    else if (kind === 'eval') result = (await runEval(accountId)).summary;
     else if (kind === 'watch' || kind === 'reread') {
       const page = await readAndCheckPage(input.pageId, input.addedBy);
       result = { pageId: page.pageId, title: page.title, claims: page.claims.length };
@@ -438,6 +453,23 @@ export async function rovoTranslate(payload, context) {
   }
 }
 
+/** "Watch this page": starts watching a Confluence page from a link or id. */
+export async function rovoWatchPage(payload, context) {
+  const accountId = rovoUser(payload, context);
+  if (!accountId) return 'I could not tell who is asking, so I cannot check permissions.';
+  const raw = String(payload?.pageLink || payload?.context?.confluence?.contentId || '').trim();
+  const pageId = /^\d+$/.test(raw) ? raw : pageIdFrom(raw);
+  if (!pageId) return 'Please give me the link to a Confluence page (it contains /pages/ and a number).';
+  try {
+    const input = await prepareWatch(pageId, accountId);
+    await startJob('watch', accountId, input);
+    return 'explain2 is now reading the page. In about a minute its statements about Jira tickets appear on the explain2 page in Jira, and explain2 checks them again whenever a ticket or the page changes, and daily.';
+  } catch (e) {
+    if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
+    return e.message || String(e);
+  }
+}
+
 /** "Which of our stakeholder updates are no longer true?" */
 export async function rovoStaleUpdates(payload, context) {
   const accountId = rovoUser(payload, context);
@@ -447,8 +479,23 @@ export async function rovoStaleUpdates(payload, context) {
   const live = await visibleAnchors(statements.map((s) => s.issueId), accountId);
   const checked = await Promise.all(statements.filter((s) => live[s.issueId]).map((s) => refreshStatement(s, live[s.issueId].anchors)));
   const stale = checked.filter((s) => s.health !== 'fresh');
+  const pages = (await watchedFor(accountId)).map((p) => ({
+    ...p,
+    claims: p.claims.filter((c) => c.check?.state === 'mismatch' && !c.dismissed && (!project || c.issueKey.startsWith(`${project}-`))),
+  }));
   return {
     checked: checked.length,
+    pagesWatched: pages.length,
+    pageMismatches: pages.flatMap((p) =>
+      p.claims.map((c) => ({
+        page: p.title,
+        pageUrl: p.url,
+        issueKey: c.issueKey,
+        pageSays: c.quote,
+        jiraSays: humanDates(jiraSays(c)),
+        alreadyFlagged: c.flag ? 'a comment was added to the page' : undefined,
+      })),
+    ),
     stale: stale.map((s) => ({
       issueKey: s.issueKey,
       update: humanDates(s.title),

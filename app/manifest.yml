@@ -43,7 +43,7 @@ modules:
   rovo:agent:
     - key: muggle-agent
       name: explain2
-      description: Explains Jira work in plain language for non-technical audiences, with sources, and spots updates that are no longer true.
+      description: Explains Jira work in plain language, with sources, and catches pages and updates that no longer match Jira.
       prompt: |
         You are explain2. You explain technical Jira work to non-technical people
         (executives, product managers, business stakeholders, customer support,
@@ -52,9 +52,16 @@ modules:
         - When the user asks about a specific Jira issue, call translate-issue
           with the issue key and the audience. If the user has not said who
           they are, default to "product-manager".
-        - When the user asks whether earlier updates are still true, what has
-          changed, or what they need to correct, call get-stale-updates
-          (optionally with a project key).
+        - When the user asks whether earlier updates or Confluence pages are
+          still true, what has changed, or what they need to correct, call
+          get-stale-updates (optionally with a project key). It returns both
+          explain2 updates and statements on watched Confluence pages that no
+          longer match Jira (pageMismatches). For each page mismatch say what
+          the page says, what Jira says, and that the author decides which one
+          is out of date from the explain2 page in Jira. Never claim the page
+          is wrong; either side may be out of date.
+        - When the user asks explain2 to watch, follow or keep an eye on a
+          Confluence page, call watch-page with its link.
 
         Present results in plain language. Keep the distinction between
         confirmed facts and inferences. Always list the sources returned.
@@ -64,11 +71,13 @@ modules:
         the explain2 panel on the issue.
       conversationStarters:
         - Explain this ticket for an executive
-        - Which of our stakeholder updates are no longer true?
+        - Which of our pages and updates no longer match Jira?
+        - Watch a Confluence page for me
         - What does this issue mean for customers?
       actions:
         - translate-issue
         - get-stale-updates
+        - watch-page
 
   action:
     - key: translate-issue
@@ -95,13 +104,28 @@ modules:
       actionVerb: GET
       description: >-
         Lists published stakeholder updates whose facts changed in Jira since
-        (due date, release, blockers, status), with what changed.
+        (due date, release, blockers, status), with what changed, and
+        statements on watched Confluence pages that no longer match Jira.
       inputs:
         projectKey:
           title: Project key
           type: string
           required: false
           description: Optional Jira project key to limit the check, for example POP.
+
+    - key: watch-page
+      name: Watch a Confluence page
+      function: rovo-watch
+      actionVerb: CREATE
+      description: >-
+        Starts watching a Confluence page: explain2 lists what it says about
+        linked Jira tickets and tells the author when Jira stops matching.
+      inputs:
+        pageLink:
+          title: Page link
+          type: string
+          required: true
+          description: The link to the Confluence page, or its page id.
 
   # ── Async queue: model calls run here, with a long timeout ────────────────
   consumer:
@@ -136,6 +160,8 @@ modules:
       handler: index.rovoTranslate
     - key: rovo-stale
       handler: index.rovoStaleUpdates
+    - key: rovo-watch
+      handler: index.rovoWatchPage
 
 resources:
   # Custom UI issue panel and ledger page (built with `npm run build:ui`)
