@@ -439,7 +439,7 @@ function Mentions() {
           <a href={c.page.url} onClick={(e) => { e.preventDefault(); router.open(c.page.url); }}>
             {c.page.title}
           </a>{' '}
-          says “{c.quote}” Jira records <strong>{c.check.jira}</strong>.
+          says “{String(c.quote || '').replace(/^[\s|]+|[\s|]+$/g, '').replace(/\s*\|\s*/g, ' · ')}” Jira records <strong>{c.check.jira}</strong>.
         </p>
       ))}
       <p className="small muted">Not sure which is right? Explain this ticket below first, then decide.</p>

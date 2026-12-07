@@ -17,12 +17,12 @@ const HEALTH = {
   corrected: { label: 'Corrected', tone: 'quiet' },
 };
 
-const SAMPLE_STEPS = [
+const sampleSteps = (pageName) => [
   { step: 'project', label: 'Creating the Jira project and releases' },
   { step: 'issues', label: 'Writing the Epic, stories, bug and task' },
   { step: 'workflow', label: 'Moving work along and adding comments' },
-  { step: 'confluence', label: 'Writing the Confluence goals and architecture pages' },
-  { step: 'status', label: 'Writing a weekly status page for explain2 to watch' },
+  { step: 'confluence', label: 'Writing the Confluence background pages' },
+  { step: 'status', label: `Writing the ${pageName} for explain2 to watch` },
 ];
 const RESET_STEP = { step: 'reset', label: 'Putting the sample tickets back and clearing earlier updates' };
 const RESET_NOTE =
@@ -209,16 +209,23 @@ function UpdateCard({ s, siteUrl, byId }) {
 
 /* ── Sample project ───────────────────────────────────────────────────────── */
 
-function SampleCard({ siteUrl, onLoaded, compact }) {
-  const [state, setState] = useState(undefined);
+/** One card per sample project. */
+function Samples({ siteUrl, onLoaded, compact }) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    invoke('getSamples').then(setList).catch(() => setList([]));
+  }, []);
+  if (!list) return null;
+  return list.map((sample) => <SampleCard key={sample.id} sample={sample} siteUrl={siteUrl} onLoaded={onLoaded} compact={compact} />);
+}
+
+function SampleCard({ sample, siteUrl, onLoaded, compact }) {
+  const SAMPLE_STEPS = sampleSteps(sample.pageName);
+  const [state, setState] = useState(sample.state);
   const [running, setRunning] = useState(null);
   const [error, setError] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [steps, setSteps] = useState(SAMPLE_STEPS);
-
-  useEffect(() => {
-    invoke('getSampleState').then(setState).catch(() => setState(null));
-  }, []);
 
   const load = async (reset = false) => {
     const plan = reset ? [RESET_STEP, ...SAMPLE_STEPS] : SAMPLE_STEPS;
@@ -228,11 +235,11 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
     try {
       for (let i = 0; i < plan.length; i++) {
         setRunning(i);
-        const res = await invoke('runSampleStep', { step: plan[i].step });
+        const res = await invoke('runSampleStep', { step: plan[i].step, sample: sample.id });
         if (!res?.ok) throw new Error(res?.error || 'Something went wrong.');
         if (res.jobId) await waitForJob(res.jobId); // explain2 reads the new status page
       }
-      setState(await invoke('getSampleState'));
+      setState(await invoke('getSampleState', { sample: sample.id }));
       onLoaded?.();
     } catch (e) {
       setError(e.message || String(e));
@@ -241,13 +248,12 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
     }
   };
 
-  if (state === undefined) return null;
-  const story = state?.issues?.auth;
+  const story = state?.issues?.[sample.lead];
 
   if (state?.loadedAt && compact) {
     return (
       <p className="sample-line">
-        Sample project loaded. Try it: translate <IssueLink siteUrl={siteUrl} issueKey={story} /> for a product manager, publish, then move its due date.{' '}
+        {sample.name} sample loaded. The {sample.pageName} disagrees with Jira about <IssueLink siteUrl={siteUrl} issueKey={story} />: explain the ticket, then decide which side is out of date.{' '}
         {running !== null ? (
           <span className="muted">{steps[running].label}…</span>
         ) : confirming ? (
@@ -267,14 +273,14 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
   return (
     <section className="sample">
       <div>
-        <h3>{state?.loadedAt ? 'The sample project is ready' : 'See it work on a sample project'}</h3>
+        <h3>{state?.loadedAt ? `The ${sample.name} sample is ready` : `Sample: ${sample.name}`}</h3>
         {state?.loadedAt ? (
           <p>
-            The weekly status page already disagrees with Jira about <IssueLink siteUrl={siteUrl} issueKey={story} />: see it under "Pages explain2 watches" below. Open the ticket and explain it in the explain2 panel to see what Jira means, then decide here which side is out of date.
+            The {sample.pageName} already disagrees with Jira about <IssueLink siteUrl={siteUrl} issueKey={story} />: see it under "Pages explain2 watches" below. Open the ticket and explain it in the explain2 panel to see what Jira means, then decide here which side is out of date.
           </p>
         ) : (
           <p>
-            Adds a small patient-portal project: technical tickets about sign-in, integrations and an outage, plus the Confluence pages that explain why they matter. Takes about half a minute.
+            {sample.pitch} Takes about half a minute.
           </p>
         )}
         {running !== null && (
@@ -293,7 +299,7 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
         </div>
       ) : (
         <button className="btn btn--primary" onClick={() => (state?.loadedAt ? setConfirming(true) : load(false))} disabled={running !== null}>
-          {running !== null ? 'Working…' : state?.loadedAt ? 'Reset the sample' : 'Load sample project'}
+          {running !== null ? 'Working…' : state?.loadedAt ? 'Reset the sample' : 'Load this sample'}
         </button>
       )}
     </section>
@@ -433,7 +439,7 @@ function ClaimRow({ p, c, siteUrl, onPages }) {
           <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} />
         </span>
       </div>
-      <blockquote className="claim__quote">“{c.quote}”</blockquote>
+      <blockquote className="claim__quote">“{String(c.quote || '').replace(/^[\s|]+|[\s|]+$/g, '').replace(/\s*\|\s*/g, ' · ')}”</blockquote>
       {c.check?.state === 'mismatch' && (
         <p className="claim__sides">
           <span>
@@ -777,7 +783,7 @@ function App() {
       <Headline counts={counts} total={list.length} />
 
       {list.length === 0 ? (
-        <SampleCard siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} />
+        <Samples siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} />
       ) : (
         <>
           <nav className="tabs" aria-label="Filter updates">
@@ -813,7 +819,7 @@ function App() {
             </div>
           )}
 
-          <SampleCard siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} compact />
+          <Samples siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} compact />
         </>
       )}
 

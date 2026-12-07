@@ -11,7 +11,7 @@ import { getIssueRaw, explain2PageUrl, getSiteUrl } from './lib/context';
 import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
 import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey } from './lib/access';
-import { runSampleStep, getSampleState } from './lib/sample';
+import { runSampleStep, getSampleState, getSamples } from './lib/sample';
 import { runEval, lastEval } from './lib/evalrun';
 import { pageIdFrom, jiraSays } from './lib/claims';
 import {
@@ -248,7 +248,9 @@ page.define('getLedger', async ({ context }) => {
   return Promise.all(visible.map((s) => refreshStatement(s, live[s.issueId].anchors)));
 });
 
-page.define('getSampleState', () => getSampleState());
+page.define('getSampleState', ({ payload }) => getSampleState(payload?.sample));
+
+page.define('getSamples', () => getSamples());
 
 page.define('getUsage', () => getUsage());
 
@@ -323,7 +325,7 @@ page.define('unwatchPage', async ({ payload, context }) => {
 
 page.define('runSampleStep', async ({ payload, context }) => {
   try {
-    const result = await runSampleStep(payload?.step, context.accountId);
+    const result = await runSampleStep(payload?.step, context.accountId, payload?.sample);
     // The sample status page is watched straight away, so the demo shows it.
     if (result?.statusPageId) result.jobId = (await startJob('watch', context.accountId, { pageId: result.statusPageId, addedBy: context.accountId })).jobId;
     return { ok: true, ...result };
