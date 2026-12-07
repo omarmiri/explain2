@@ -15,6 +15,7 @@ import {
   findVersion,
   correctionText,
   newMismatches,
+  jiraSays,
 } from '../src/lib/claims';
 
 const SITE = 'https://example.atlassian.net';
@@ -237,8 +238,17 @@ test('the suggested page comment quotes the page and states what Jira records', 
   const c = { issueKey: 'POP-2', field: 'blocked', quote: 'Nothing is blocking it.', check: { jira: 'blocked by POP-6' } };
   assert.equal(
     correctionText(c, 'Safer sign-in'),
-    'This page says “Nothing is blocking it.” about POP-2 (Safer sign-in), but Jira now records blocked: blocked by POP-6. Could the page be updated, or Jira corrected if the page is right?'
+    'This page says “Nothing is blocking it.” about POP-2 (Safer sign-in), but in Jira it is blocked by POP-6. Could the page be updated, or Jira corrected if the page is right?'
   );
+});
+
+test('what Jira records reads as plain English', () => {
+  const say = (field, jira) => jiraSays({ field, check: { jira } });
+  assert.equal(say('dueDate', '18 January 2027'), 'it is due on 18 January 2027');
+  assert.equal(say('dueDate', 'no due date'), 'it has no due date');
+  assert.equal(say('release', 'Release 2.5'), 'it is in Release 2.5');
+  assert.equal(say('status', 'in progress'), 'it is in progress');
+  assert.equal(say('blocked', 'not blocked'), 'it is not blocked');
 });
 
 test('only statements that newly stop matching trigger a notification', () => {

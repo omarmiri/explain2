@@ -168,6 +168,8 @@ permissions:
     - read:space:confluence
     - write:space:confluence
     - write:page:confluence
+    # Post a correction the user wrote and confirmed as a page comment
+    - write:comment:confluence
     # Ledger and jobs
     - storage:app
 

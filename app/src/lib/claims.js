@@ -277,12 +277,28 @@ export function jiraFixFor(claim) {
 /** The release in a project's list that a page's wording refers to. */
 export const findVersion = (versions, name) => (versions || []).find((v) => releaseToken(v.name) === releaseToken(name)) || null;
 
+/** What Jira records, as the end of a sentence: "it is blocked by POP-6". */
+export function jiraSays(claim) {
+  const j = claim.check?.jira || 'something else';
+  switch (claim.field) {
+    case 'dueDate':
+      return j === 'no due date' ? 'it has no due date' : `it is due on ${j}`;
+    case 'release':
+      return j === 'no release' ? 'it is not in a release' : `it is in ${j}`;
+    case 'status':
+      return `it is ${j}`;
+    case 'blocked':
+      return `it is ${j}`;
+    default:
+      return `it says ${j}`;
+  }
+}
+
 /** The suggested page comment, filled in by code from the claim and Jira. */
 export function correctionText(claim, summary) {
   const what = summary ? `${claim.issueKey} (${summary})` : claim.issueKey;
   return (
-    `This page says “${claim.quote}” about ${what}, ` +
-    `but Jira now records ${fieldLabel(claim.field).toLowerCase()}: ${claim.check?.jira}. ` +
+    `This page says “${claim.quote}” about ${what}, but in Jira ${jiraSays(claim)}. ` +
     'Could the page be updated, or Jira corrected if the page is right?'
   );
 }

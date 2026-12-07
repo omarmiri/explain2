@@ -17,7 +17,7 @@ import {
   jiraFixFor,
   findVersion,
   newMismatches,
-  fieldLabel,
+  jiraSays,
   escapeHtml,
 } from './claims';
 
@@ -316,7 +316,7 @@ async function notifyMismatches(record, claimIds) {
     if (!to.length) continue;
     const text =
       `The Confluence page "${record.title}" says "${c.quote}". ` +
-      `Jira now records ${fieldLabel(c.field).toLowerCase()} for ${c.issueKey}: ${c.check?.jira}. ` +
+      `In Jira, ${c.issueKey} has changed: ${jiraSays(c)}. ` +
       `Open the explain2 page in Jira to update the page, correct Jira, or ignore it. Page: ${record.url}`;
     try {
       const res = await api.asApp().requestJira(route`/rest/api/3/issue/${c.issueKey}/notify`, {
@@ -329,7 +329,8 @@ async function notifyMismatches(record, claimIds) {
           to: { users: to },
         }),
       });
-      console.log(`notify ${record.pageId} ${id}: HTTP ${res.status} to ${to.length}`);
+      const why = res.ok ? '' : ` ${(await res.text().catch(() => '')).slice(0, 300)}`;
+      console.log(`notify ${record.pageId} ${id}: HTTP ${res.status} to ${to.length}${why}`);
     } catch (e) {
       console.warn(`notify ${record.pageId} ${id} failed: ${e.message}`);
     }
@@ -387,14 +388,19 @@ export async function commentOnPage(pageId, claimId, message, accountId) {
       .split(/\n{2,}/)
       .map((para) => `<p>${escapeHtml(para).replace(/\n/g, '<br/>')}</p>`)
       .join('') + `<p><em>Posted by ${escapeHtml(who)} with explain2, ${escapeHtml(humanDates(new Date().toISOString().slice(0, 10)))}.</em></p>`;
-  const res = await api.asApp().requestConfluence(route`/wiki/rest/api/content`, {
+  // Confluence REST v2 (the v1 comment endpoint answers 410 Gone).
+  const res = await api.asApp().requestConfluence(route`/wiki/api/v2/footer-comments`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ type: 'comment', container: { id: pageId, type: 'page' }, body: { storage: { value: body, representation: 'storage' } } }),
+    body: JSON.stringify({ pageId, body: { representation: 'storage', value: body } }),
   });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('explain2 is not yet allowed to comment on pages. A site admin needs to accept the app update in Manage apps.');
+  }
   if (!res.ok) throw new Error(`Could not add the comment (HTTP ${res.status}).`);
   const comment = await res.json();
-  const url = `${comment._links?.base || ''}${comment._links?.webui || ''}`;
+  const base = record.url.split('/wiki/')[0];
+  const url = comment._links?.webui ? `${base}/wiki${comment._links.webui}` : record.url;
   const flags = { ...(record.flags || {}), [claimId]: { by: accountId, at: new Date().toISOString(), url } };
   return saveWithHistory({ ...record, flags }, { by: accountId, claimId, action: 'comment', url });
 }
