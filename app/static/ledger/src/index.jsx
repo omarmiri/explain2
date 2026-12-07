@@ -34,12 +34,12 @@ const readerOf = (s) => READER[s.audience] || String(s.audienceLabel || 'a reade
 
 const healthOf = (s) => (s.status === 'corrected' ? 'corrected' : s.health || 'fresh');
 
-const fmtDate = (iso) =>
-  iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+// Dates the way people say them ("4 January 2027"), matching the issue panel.
+const fmtDate = (iso) => (iso ? humanDates(String(iso).slice(0, 10)) : '');
 
 const fmtValue = (v) => {
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return 'none';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return fmtDate(`${v}T12:00:00Z`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return fmtDate(String(v));
   return String(v);
 };
 

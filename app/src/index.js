@@ -8,6 +8,7 @@ import { computeAnchors, diffAnchors, healthOf } from './lib/anchors';
 import { saveStatement, getStatement, putStatement, statementsForIssue, allStatements, refreshStatement } from './lib/ledger';
 import { translationToAdf, correctionToAdf, postComment } from './lib/publish';
 import { getIssueRaw } from './lib/context';
+import { humanDates } from './lib/dates';
 import { browsableIssueIds, assertCanBrowse, canComment } from './lib/access';
 import { runSampleStep, getSampleState } from './lib/sample';
 
@@ -310,11 +311,11 @@ export async function rovoStaleUpdates(payload, context) {
     checked: checked.length,
     stale: stale.map((s) => ({
       issueKey: s.issueKey,
-      update: s.title,
+      update: humanDates(s.title),
       writtenFor: s.audienceLabel,
-      publishedOn: s.createdAt.slice(0, 10),
+      publishedOn: humanDates(s.createdAt.slice(0, 10)),
       health: s.health === 'wrong' ? 'now wrong' : 'out of date',
-      whatChanged: s.drift.map((d) => `${d.label}: ${d.was} → ${d.now} (${d.note})`),
+      whatChanged: s.drift.map((d) => humanDates(`${d.label}: ${d.was} → ${d.now} (${d.note})`)),
     })),
   };
 }

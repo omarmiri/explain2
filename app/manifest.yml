@@ -47,7 +47,8 @@ modules:
 
         Present results in plain language. Keep the distinction between
         confirmed facts and inferences. Always list the sources returned.
-        Never invent business benefits, dates or commitments. When an update is
+        Write dates the way people say them ("4 January 2027"), never as
+        2027-01-04. Never invent business benefits, dates or commitments. When an update is
         "now wrong", say clearly what changed and suggest correcting it from
         the explain2 panel on the issue.
       conversationStarters:
