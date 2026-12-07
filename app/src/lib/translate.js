@@ -117,14 +117,69 @@ function extractArguments(response) {
  * - A "confirmed" claim with no valid citation is downgraded to "inferred".
  * Returns the cleaned translation and counts for transparency.
  */
+/**
+ * The model occasionally sends a list as a JSON-encoded string, a single object
+ * or a bare sentence instead of an array. Coerce all of those to an array.
+ */
+function asList(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    const s = value.trim().replace(/<\/\w+>\s*$/, '').trim();
+    if (!s) return [];
+    if (s.startsWith('[') || s.startsWith('{')) {
+      try {
+        return asList(JSON.parse(s));
+      } catch {
+        /* fall through: treat as plain text */
+      }
+    }
+    return [s];
+  }
+  if (value && typeof value === 'object') return [value];
+  return [];
+}
+
+/** A question or note the model may send as a string or as {question: "..."} etc. */
+function asText(q) {
+  if (typeof q === 'string') return q.trim();
+  if (q && typeof q === 'object') {
+    return String(q.question ?? q.text ?? q.q ?? Object.values(q).find((v) => typeof v === 'string') ?? '').trim();
+  }
+  return q == null ? '' : String(q);
+}
+
+/**
+ * Sometimes the model leaks its raw tool-call syntax into one argument:
+ * customerImpact = '[...]</customerImpact>\n<parameter name="risks">[...]'.
+ * Split such strings back into the fields they name (without overwriting a
+ * field the model did fill properly).
+ */
+const PARAM = /<\/?\w+>\s*<parameter name="(\w+)">/g;
+function salvageLeakedParams(translation) {
+  for (const [key, value] of Object.entries({ ...translation })) {
+    if (typeof value !== 'string' || !value.includes('<parameter name=')) continue;
+    const parts = value.split(PARAM); // [own, name1, chunk1, name2, chunk2, ...]
+    translation[key] = parts[0];
+    for (let i = 1; i < parts.length; i += 2) {
+      const name = parts[i];
+      const existing = translation[name];
+      const empty = existing == null || (Array.isArray(existing) && existing.length === 0) || existing === '';
+      if (empty) translation[name] = parts[i + 1];
+    }
+  }
+  return translation;
+}
+
 export function ground(translation, sources) {
+  salvageLeakedParams(translation);
   const valid = new Set(sources.map((s) => s.id));
   const stats = { claims: 0, confirmed: 0, inferred: 0, downgraded: 0, droppedCitations: 0 };
 
   for (const section of SECTIONS) {
-    translation[section] = (translation[section] || []).map((claim) => {
-      const cited = (claim.sources || []).filter((id) => valid.has(id));
-      stats.droppedCitations += (claim.sources || []).length - cited.length;
+    translation[section] = asList(translation[section]).map((raw) => {
+      const claim = typeof raw === 'string' ? { text: raw, kind: 'inferred', sources: [] } : raw;
+      const cited = asList(claim.sources).filter((id) => valid.has(id));
+      stats.droppedCitations += asList(claim.sources).length - cited.length;
       let kind = claim.kind === 'confirmed' ? 'confirmed' : 'inferred';
       if (kind === 'confirmed' && cited.length === 0) {
         kind = 'inferred';
@@ -132,12 +187,12 @@ export function ground(translation, sources) {
       }
       stats.claims += 1;
       stats[kind] += 1;
-      return { text: humanDates(claim.text), kind, sources: cited };
+      return { text: humanDates(String(claim.text ?? '')), kind, sources: cited };
     });
   }
   translation.title = humanDates(translation.title);
-  translation.glossary = translation.glossary || [];
-  translation.missingContext = (translation.missingContext || []).map(humanDates);
+  translation.glossary = asList(translation.glossary).filter((g) => g && typeof g === 'object');
+  translation.missingContext = asList(translation.missingContext).map(asText).filter(Boolean).map(humanDates);
   return { translation, stats };
 }
 
@@ -257,6 +312,6 @@ Rules: use only the facts given. Do not invent reasons, new dates or promises. I
   return {
     headline: humanDates(out.headline) || 'This update has changed',
     message: humanDates(out.message) || '',
-    askOwner: (out.askOwner || []).map(humanDates),
+    askOwner: asList(out.askOwner).map(asText).filter(Boolean).map(humanDates),
   };
 }

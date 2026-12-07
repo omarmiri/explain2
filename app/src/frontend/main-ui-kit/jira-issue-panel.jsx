@@ -280,7 +280,9 @@ const App = () => {
         <Inline space="space.100" alignBlock="center">
           <Lozenge appearance="success">Still accurate</Lozenge>
           <Text>
-            {fresh.length} published update{fresh.length > 1 ? 's' : ''} about this issue still match Jira.
+            {fresh.length === 1
+              ? 'The update shared about this issue still matches Jira.'
+              : `All ${fresh.length} updates shared about this issue still match Jira.`}
           </Text>
         </Inline>
       )}
