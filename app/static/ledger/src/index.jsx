@@ -270,7 +270,7 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
         <h3>{state?.loadedAt ? 'The sample project is ready' : 'See it work on a sample project'}</h3>
         {state?.loadedAt ? (
           <p>
-            Open <IssueLink siteUrl={siteUrl} issueKey={story} />, translate it for a product manager in the explain2 panel and publish. Then move its due date and come back here.
+            The weekly status page already disagrees with Jira about <IssueLink siteUrl={siteUrl} issueKey={story} />: see it under "Pages explain2 watches" below. Open the ticket and explain it in the explain2 panel to see what Jira means, then decide here which side is out of date.
           </p>
         ) : (
           <p>
@@ -444,6 +444,12 @@ function ClaimRow({ p, c, siteUrl, onPages }) {
             <span className="label">Jira records</span>
             <strong>{c.check.jira}</strong>
           </span>
+        </p>
+      )}
+      {bad && (
+        <p className="claim__help small muted">
+          Not sure what Jira means here? Open <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} /> and explain it in the explain2 panel, in words for
+          you or for the page's readers.
         </p>
       )}
       {bad && <MismatchActions p={p} c={c} siteUrl={siteUrl} onPages={onPages} />}

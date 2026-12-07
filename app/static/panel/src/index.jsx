@@ -442,6 +442,7 @@ function Mentions() {
           says “{c.quote}” Jira records <strong>{c.check.jira}</strong>.
         </p>
       ))}
+      <p className="small muted">Not sure which is right? Explain this ticket below first, then decide.</p>
       <button className="link-btn" onClick={open}>
         Decide which is right on the explain2 page
       </button>
@@ -562,8 +563,9 @@ function App() {
         )}
         {!result && !working && !job?.error && (
           <p className="muted small">
-            Reads this ticket, its Epic, linked work and related Confluence pages, then writes a short note you can understand and share. Every
-            sentence shows where it came from.
+            Reads this ticket, its Epic, linked work and related Confluence pages, then writes a short note for the reader you picked, with every
+            sentence linked to where it came from. Use it to understand what Jira records, or share it: explain2 then checks it against Jira like
+            any page.
           </p>
         )}
       </section>
