@@ -296,10 +296,13 @@ export function jiraSays(claim) {
 }
 
 /** The suggested page comment, filled in by code from the claim and Jira. */
+/** A quote as a person reads it: table cells joined with a dot, no stray pipes. */
+export const readableQuote = (q) => String(q || '').replace(/^[\s|]+|[\s|]+$/g, '').replace(/\s*\|\s*/g, ' · ');
+
 export function correctionText(claim, summary) {
   const what = summary ? `${claim.issueKey} (${summary})` : claim.issueKey;
   return (
-    `This page says “${claim.quote}” about ${what}, but in Jira ${jiraSays(claim)}. ` +
+    `This page says “${readableQuote(claim.quote)}” about ${what}, but in Jira ${jiraSays(claim)}. ` +
     'Could the page be updated, or Jira corrected if the page is right?'
   );
 }

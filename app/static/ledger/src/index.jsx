@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke, router, view } from '@forge/bridge';
 import { humanDates } from '../../../src/lib/dates';
-import { correctionText } from '../../../src/lib/claims';
+import { correctionText, readableQuote as tidyQuote } from '../../../src/lib/claims';
 
 /*
  * The explain2 ledger, written for the people who read updates rather than the
@@ -422,8 +422,6 @@ function MismatchActions({ p, c, siteUrl, onPages }) {
     </>
   );
 }
-
-const tidyQuote = (q) => String(q || '').replace(/^[\s|]+|[\s|]+$/g, '').replace(/\s*\|\s*/g, ' · ');
 
 /** What the page says next to what Jira records. */
 function Sides({ c }) {

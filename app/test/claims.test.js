@@ -14,6 +14,7 @@ import {
   jiraFixFor,
   findVersion,
   correctionText,
+  readableQuote,
   newMismatches,
   jiraSays,
 } from '../src/lib/claims';
@@ -257,4 +258,9 @@ test('only statements that newly stop matching trigger a notification', () => {
   const after = [at('a', 'mismatch'), at('b', 'mismatch'), at('c', 'mismatch'), at('d', 'mismatch'), at('e', 'mismatch')];
   // b was already wrong, c is ignored, e is new on the page (its author just wrote it)
   assert.deepEqual(newMismatches(before, after, { c: { by: 'x' } }), ['a', 'd']);
+});
+
+test('quotes from table rows read without pipes', () => {
+  assert.equal(readableQuote('Rack-aware partitioning | TWS-2 | Ships in Platform 4.3 |'), 'Rack-aware partitioning · TWS-2 · Ships in Platform 4.3');
+  assert.match(correctionText({ issueKey: 'TWS-2', quote: 'A | TWS-2 | Ships in 4.3 |', field: 'release', check: { jira: 'Platform 4.4' } }), /“A · TWS-2 · Ships in 4\.3”/);
 });
