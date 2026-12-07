@@ -10,8 +10,10 @@ import { translationToAdf, correctionToAdf, postComment } from './lib/publish';
 import { getIssueRaw } from './lib/context';
 import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
-import { browsableIssueIds, assertCanBrowse, canComment } from './lib/access';
+import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin } from './lib/access';
 import { runSampleStep, getSampleState } from './lib/sample';
+import { pageIdFrom } from './lib/claims';
+import { prepareWatch, readAndCheckPage, recheckPage, watchedFor, getWatched, allWatched, pageIdsForIssue, pageVersion, unwatch } from './lib/pages';
 
 /*
  * Slow model calls run in an async consumer (long timeout). Resolvers do the
@@ -82,7 +84,7 @@ panel.define('translate', async ({ payload, context }) => {
   }
 });
 
-panel.define('getJob', async ({ payload, context }) => {
+async function getJob({ payload, context }) {
   const job = await readJob(payload?.jobId, context.accountId);
   if (!job) return { status: 'missing' };
   if (job.status === 'running' && Date.now() - job.at > 5 * 60 * 1000) {
@@ -90,7 +92,9 @@ panel.define('getJob', async ({ payload, context }) => {
   }
   const { accountId, ...rest } = job;
   return rest;
-});
+}
+
+panel.define('getJob', getJob);
 
 /** Statements about this issue, re-checked against the issue as it is now. */
 panel.define('getStatements', async ({ context }) => {
@@ -226,9 +230,52 @@ page.define('getSampleState', () => getSampleState());
 
 page.define('getUsage', () => getUsage());
 
+page.define('getJob', getJob);
+
+/* Watched Confluence pages */
+
+page.define('getPages', ({ context }) => watchedFor(context.accountId));
+
+/** Starts watching a page from a pasted link. The model reads it in the worker. */
+page.define('watchPage', async ({ payload, context }) => {
+  const pageId = pageIdFrom(payload?.link);
+  if (!pageId) return { error: 'Paste the link to a Confluence page (it contains /pages/ and a number).' };
+  try {
+    const input = await prepareWatch(pageId, context.accountId);
+    return await startJob('watch', context.accountId, input);
+  } catch (e) {
+    if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
+    return { error: e.message || String(e) };
+  }
+});
+
+/** Re-checks the pages this person can see against Jira now (code only, no AI). */
+page.define('recheckPages', async ({ context }) => {
+  const visible = await watchedFor(context.accountId);
+  for (const p of visible) {
+    const record = await getWatched(p.pageId);
+    if (record) await recheckPage(record);
+  }
+  return watchedFor(context.accountId);
+});
+
+/** Stops watching. Allowed for whoever started watching it, or a Jira admin. */
+page.define('unwatchPage', async ({ payload, context }) => {
+  const record = await getWatched(String(payload?.pageId || ''));
+  if (!record) return { ok: true };
+  if (record.addedBy !== context.accountId && !(await isJiraAdmin(context.accountId))) {
+    return { error: 'Only the person who added this page, or a Jira admin, can stop watching it.' };
+  }
+  await unwatch(record.pageId);
+  return { ok: true };
+});
+
 page.define('runSampleStep', async ({ payload, context }) => {
   try {
-    return { ok: true, ...(await runSampleStep(payload?.step, context.accountId)) };
+    const result = await runSampleStep(payload?.step, context.accountId);
+    // The sample status page is watched straight away, so the demo shows it.
+    if (result?.statusPageId) result.jobId = (await startJob('watch', context.accountId, { pageId: result.statusPageId, addedBy: context.accountId })).jobId;
+    return { ok: true, ...result };
   } catch (e) {
     if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e; // let Forge show its consent prompt
     console.error('sample step failed', payload?.step, e);
@@ -243,7 +290,12 @@ export const pageHandler = page.getDefinitions();
 export async function translateWorker(event) {
   const { jobId, kind, accountId, input } = event.body || {};
   try {
-    const result = kind === 'correct' ? await draftCorrection(input) : await runTranslation(input);
+    let result;
+    if (kind === 'correct') result = await draftCorrection(input);
+    else if (kind === 'watch' || kind === 'reread') {
+      const page = await readAndCheckPage(input.pageId, input.addedBy);
+      result = { pageId: page.pageId, title: page.title, claims: page.claims.length };
+    } else result = await runTranslation(input);
     await kvs.set(`job:${jobId}`, { status: 'done', kind, accountId, at: Date.now(), result });
   } catch (e) {
     if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e; // let Forge show its consent prompt
@@ -264,6 +316,7 @@ async function recheckIssue(issueKeyOrId) {
     console.warn('recheck: cannot read', issueKeyOrId, e.message);
     return;
   }
+  await recheckPagesFor(raw.key);
   const statements = await statementsForIssue(raw.key);
   if (!statements.length) return;
   const anchors = computeAnchors(raw);
@@ -271,6 +324,47 @@ async function recheckIssue(issueKeyOrId) {
     const before = s.health;
     const after = await refreshStatement(s, anchors);
     if (after.health !== before) console.log(`statement ${s.id}: ${before} → ${after.health}`);
+  }
+}
+
+/** Watched pages that mention this ticket: compare their claims with Jira again. */
+async function recheckPagesFor(issueKey) {
+  for (const pageId of await pageIdsForIssue(issueKey)) {
+    const record = await getWatched(pageId);
+    if (record) await recheckPage(record);
+  }
+}
+
+/** Re-reads a watched page with the model, as a background job. Skipped once today's AI budget is spent. */
+async function queueReread(record) {
+  try {
+    await startJob('reread', 'system', { pageId: record.pageId, addedBy: record.addedBy });
+  } catch (e) {
+    console.warn(`page ${record.pageId}: not re-read (${e.message})`);
+  }
+}
+
+/** A watched page was edited: its claims may have changed, so read it again. */
+export async function pageUpdated(event) {
+  const pageId = String(event?.content?.id || event?.page?.id || '');
+  const record = pageId && (await getWatched(pageId));
+  if (!record) return;
+  const version = event?.content?.version?.number || (await pageVersion(pageId));
+  if (version && version === record.version) return;
+  console.log(`page ${pageId}: edited (v${record.version} → v${version}), re-reading`);
+  await queueReread(record);
+}
+
+/** Daily: re-read pages whose text changed, and re-check every page against Jira. */
+export async function dailyCheck() {
+  for (const record of await allWatched()) {
+    try {
+      const version = await pageVersion(record.pageId);
+      if (version && version !== record.version) await queueReread(record);
+      else await recheckPage(record);
+    } catch (e) {
+      console.warn(`daily check ${record.pageId}: ${e.message}`);
+    }
   }
 }
 

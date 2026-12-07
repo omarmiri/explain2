@@ -27,6 +27,17 @@ modules:
       events:
         - avi:jira:created:issuelink
         - avi:jira:deleted:issuelink
+    # Watched Confluence pages: re-read a page when it is edited
+    - key: muggle-page-updated
+      function: page-updated
+      events:
+        - avi:confluence:updated:page
+
+  # ── Daily: re-check every watched page against Jira ──────────────────────
+  scheduledTrigger:
+    - key: muggle-daily-check
+      function: daily-check
+      interval: day
 
   # ── Rovo agent + actions ──────────────────────────────────────────────────
   rovo:agent:
@@ -116,6 +127,11 @@ modules:
       handler: index.issueUpdated
     - key: issuelink-changed
       handler: index.issueLinkChanged
+    - key: page-updated
+      handler: index.pageUpdated
+    - key: daily-check
+      handler: index.dailyCheck
+      timeoutSeconds: 300
     - key: rovo-translate
       handler: index.rovoTranslate
     - key: rovo-stale

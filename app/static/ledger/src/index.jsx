@@ -21,6 +21,7 @@ const SAMPLE_STEPS = [
   { step: 'issues', label: 'Writing the Epic, stories, bug and task' },
   { step: 'workflow', label: 'Moving work along and adding comments' },
   { step: 'confluence', label: 'Writing the Confluence goals and architecture pages' },
+  { step: 'status', label: 'Writing a weekly status page for explain2 to watch' },
 ];
 
 const READER = {
@@ -212,6 +213,7 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
         setRunning(i);
         const res = await invoke('runSampleStep', { step: SAMPLE_STEPS[i].step });
         if (!res?.ok) throw new Error(res?.error || 'Something went wrong.');
+        if (res.jobId) await waitForJob(res.jobId); // explain2 reads the new status page
       }
       setState(await invoke('getSampleState'));
       onLoaded?.();
@@ -265,6 +267,208 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
   );
 }
 
+/* ── Watched Confluence pages ─────────────────────────────────────────────── */
+
+const FIELD = { dueDate: 'Due date', release: 'Release', status: 'Status', blocked: 'Blocked' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Polls a background job until it finishes. */
+async function waitForJob(jobId) {
+  for (let i = 0; i < 90; i++) {
+    await sleep(i < 5 ? 1500 : 3000);
+    const job = await invoke('getJob', { jobId });
+    if (job?.status === 'done') return job.result;
+    if (job?.status === 'error') throw new Error(job.error || 'Something went wrong.');
+    if (job?.status === 'missing') throw new Error('The job was lost. Try again.');
+  }
+  throw new Error('This took too long. Try again.');
+}
+
+function ClaimRow({ c, siteUrl }) {
+  const bad = c.check?.state === 'mismatch';
+  return (
+    <li className={`claim ${bad ? 'claim--bad' : ''}`}>
+      <div className="claim__head">
+        <Pill tone={bad ? 'bad' : c.check?.state === 'match' ? 'good' : 'quiet'}>
+          {bad ? "Doesn't match Jira" : c.check?.state === 'match' ? 'Matches Jira' : 'Could not check'}
+        </Pill>
+        <span className="claim__field">{FIELD[c.field] || c.field}</span>
+        <span className="card__issue">
+          <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} />
+        </span>
+      </div>
+      <blockquote className="claim__quote">“{c.quote}”</blockquote>
+      {bad && (
+        <p className="claim__sides">
+          <span>
+            <span className="label">The page says</span>
+            {c.check.page}
+          </span>
+          <span>
+            <span className="label">Jira records</span>
+            <strong>{c.check.jira}</strong>
+          </span>
+        </p>
+      )}
+    </li>
+  );
+}
+
+function PageCard({ p, siteUrl, onRemoved }) {
+  const [showAll, setShowAll] = useState(false);
+  const [error, setError] = useState(null);
+  const claims = p.claims || [];
+  const bad = claims.filter((c) => c.check?.state === 'mismatch');
+  const rest = claims.filter((c) => c.check?.state !== 'mismatch');
+  const tone = bad.length ? 'bad' : claims.length ? 'good' : 'quiet';
+
+  const remove = async () => {
+    setError(null);
+    const res = await invoke('unwatchPage', { pageId: p.pageId });
+    if (res?.error) setError(res.error);
+    else onRemoved();
+  };
+
+  return (
+    <article className={`card card--${tone}`}>
+      <div className="card__meta">
+        <Pill tone={tone}>
+          {bad.length ? `${bad.length} ${bad.length === 1 ? 'statement' : 'statements'} out of step` : claims.length ? 'Matches Jira' : 'Nothing to check'}
+        </Pill>
+        <span className="dot">·</span>
+        <span>Confluence page</span>
+        <span className="dot">·</span>
+        <span>checked {fmtDate(p.checkedAt)}</span>
+      </div>
+      <h2 className="card__title">
+        <a href={p.url} onClick={(e) => { e.preventDefault(); router.open(p.url); }}>
+          {p.title}
+        </a>
+      </h2>
+      {claims.length === 0 ? (
+        <p className="card__said">
+          This page links {p.issueKeys.length} {p.issueKeys.length === 1 ? 'ticket' : 'tickets'} but makes no due date, release, status or blocker
+          statements about them that explain2 could check.
+        </p>
+      ) : (
+        <ul className="claims">
+          {bad.map((c) => (
+            <ClaimRow key={c.id} c={c} siteUrl={siteUrl} />
+          ))}
+          {(showAll || !bad.length) && rest.map((c) => <ClaimRow key={c.id} c={c} siteUrl={siteUrl} />)}
+        </ul>
+      )}
+      <div className="card__foot card__actions">
+        {bad.length > 0 && rest.length > 0 && (
+          <button className="link-btn" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>
+            {showAll ? 'Hide the statements that match' : `${rest.length} more ${rest.length === 1 ? 'statement matches' : 'statements match'} Jira`}
+          </button>
+        )}
+        <button className="link-btn link-btn--quiet" onClick={remove}>
+          Stop watching
+        </button>
+        {error && <span className="error">{error}</span>}
+      </div>
+    </article>
+  );
+}
+
+function PagesSection({ siteUrl, refreshKey }) {
+  const [pages, setPages] = useState(null);
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+
+  const load = (method = 'getPages') =>
+    invoke(method)
+      .then((l) => setPages(Array.isArray(l) ? l : []))
+      .catch((e) => {
+        setError(e.message || String(e));
+        setPages([]);
+      });
+  useEffect(() => {
+    load();
+  }, [refreshKey]);
+
+  const watch = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setBusy('Reading the page and listing what it says about each ticket…');
+    try {
+      const res = await invoke('watchPage', { link });
+      if (res?.error) throw new Error(res.error);
+      await waitForJob(res.jobId);
+      setLink('');
+      await load();
+    } catch (err) {
+      setError(err.message || String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const recheck = async () => {
+    setBusy('Checking every page against Jira…');
+    await load('recheckPages');
+    setBusy(null);
+  };
+
+  const mismatches = (pages || []).reduce((n, p) => n + (p.claims || []).filter((c) => c.check?.state === 'mismatch').length, 0);
+
+  return (
+    <section className="pages">
+      <div className="section-head">
+        <h2>Pages explain2 watches</h2>
+        {pages?.length > 0 && (
+          <button className="link-btn" onClick={recheck} disabled={!!busy}>
+            Check again
+          </button>
+        )}
+      </div>
+      <p className="section-sub">
+        {pages?.length && mismatches
+          ? `${mismatches} ${mismatches === 1 ? 'statement on these pages no longer matches' : 'statements on these pages no longer match'} what Jira records. `
+          : ''}
+        explain2 reads what a page says about the tickets it links (due dates, releases, status, blockers) and checks each statement against
+        Jira when a ticket changes, when the page is edited, and once a day. It changes nothing on its own.
+      </p>
+
+      <form className="watch" onSubmit={watch}>
+        <input
+          type="url"
+          className="watch__input"
+          placeholder="Paste a Confluence page link"
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+          disabled={!!busy}
+          aria-label="Confluence page link"
+        />
+        <button className="btn btn--primary" type="submit" disabled={!!busy || !link.trim()}>
+          Watch this page
+        </button>
+      </form>
+      {busy && (
+        <p className="busy" role="status">
+          {busy}
+        </p>
+      )}
+      {error && <p className="error">{error}</p>}
+
+      {pages === null ? (
+        <div className="skeleton skeleton--card" />
+      ) : pages.length === 0 ? (
+        <p className="empty empty--left">No pages yet. Status pages, release notes and plans that link Jira tickets work best.</p>
+      ) : (
+        <div className="cards">
+          {pages.map((p) => (
+            <PageCard key={p.pageId} p={p} siteUrl={siteUrl} onRemoved={() => load()} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /* ── Page ─────────────────────────────────────────────────────────────────── */
 
 const TABS = [
@@ -294,6 +498,7 @@ function App() {
   const [ledger, setLedger] = useState(null);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState(null);
+  const [pagesKey, setPagesKey] = useState(0);
 
   const load = () => {
     setError(null);
@@ -338,7 +543,7 @@ function App() {
       <Headline counts={counts} total={list.length} />
 
       {list.length === 0 ? (
-        <SampleCard siteUrl={siteUrl} onLoaded={load} />
+        <SampleCard siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} />
       ) : (
         <>
           <nav className="tabs" aria-label="Filter updates">
@@ -374,11 +579,12 @@ function App() {
             </div>
           )}
 
-          <SampleCard siteUrl={siteUrl} onLoaded={load} compact />
+          <SampleCard siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} compact />
         </>
       )}
 
       {error && <p className="error">Could not load updates: {error}</p>}
+      <PagesSection siteUrl={siteUrl} refreshKey={pagesKey} />
       <UsageLine />
     </main>
   );

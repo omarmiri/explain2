@@ -254,6 +254,38 @@ button:focus-visible, a:focus-visible {
   transition: width 0.4s ease;
 }
 
+/* Watched pages ------------------------------------------------------------ */
+.pages { margin-top: 44px; padding-top: 28px; border-top: 1px solid var(--line); }
+.section-head { display: flex; align-items: baseline; gap: 12px; }
+.section-head h2 { font-size: 20px; font-weight: 650; margin: 0; }
+.section-head .link-btn { margin-left: auto; }
+.section-sub { margin: 6px 0 16px; color: var(--ink-soft); max-width: 66ch; }
+.watch { display: flex; gap: 8px; margin-bottom: 8px; }
+.watch__input {
+  flex: 1;
+  font: inherit;
+  font-size: 14px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.watch__input:focus { outline: 2px solid var(--ds-border-focused, #388bff); outline-offset: -1px; }
+.busy { font-size: 14px; color: var(--ink-soft); margin: 4px 0 12px; }
+.pages .cards { margin-top: 16px; }
+.claims { list-style: none; padding: 0; margin: 4px 0 8px; display: flex; flex-direction: column; gap: 10px; }
+.claim { padding: 10px 12px; border-radius: 8px; background: var(--paper-sunk); }
+.claim--bad { background: var(--bad-bg); }
+.claim__head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-faint); }
+.claim__field { font-weight: 600; }
+.claim__quote { margin: 6px 0 0; font-style: italic; color: var(--ink); max-width: 68ch; }
+.claim__sides { display: flex; gap: 28px; flex-wrap: wrap; margin: 8px 0 0; font-size: 14px; }
+.claim--bad .label { color: var(--bad); }
+.card__actions { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+.link-btn--quiet { color: var(--ink-faint); }
+.empty--left { text-align: left; padding: 8px 0; }
+
 /* States ------------------------------------------------------------------ */
 .empty {
   color: var(--ink-soft);

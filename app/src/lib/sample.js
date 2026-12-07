@@ -1,6 +1,9 @@
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { isJiraAdmin } from './access';
+import { getIssueRaw, siteUrlFrom } from './context';
+import { computeAnchors } from './anchors';
+import { humanDates } from './dates';
 
 /**
  * "Load explain2 sample project" — so judges and new users can try explain2 in two
@@ -316,6 +319,90 @@ async function stepConfluence() {
   return { spaceKey: SPACE_KEY };
 }
 
+/* ── Step 5: a weekly status page for explain2 to watch ───────────────────── */
+
+export const STATUS_TITLE = 'Patient portal — weekly status';
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthOf = (iso) => (iso ? `${MONTH_NAMES[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}` : 'later this year');
+const shift = (iso, days) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * Written from the tickets as they are now, so most statements match Jira.
+ * Two deliberately do not: the outage fix is called done (Jira still has it
+ * in progress), and sign-in is said to have no blockers. A few decoys (an old
+ * plan, a meeting date, a pen-test finding id) must not become claims.
+ */
+function statusPage(site, keys, t) {
+  const link = (k) => `<a href="${site}/browse/${k}">${k}</a>`;
+  const auth = t[keys.auth];
+  const elig = t[keys.eligibility];
+  const hooks = t[keys.webhooks];
+  const authDue = auth.dueDate || day(18);
+  return `<p><em>Shared with the clinic operations leads every Friday.</em></p>
+<h2>Headlines</h2>
+<ul>
+<li>Patient sign-in (${link(keys.auth)}) is in progress and on track to finish on ${humanDates(authDue)}. It ships in ${auth.fixVersions[0] || 'Release 2.4'}. Nothing is blocking it.</li>
+<li>The fix for registration errors under heavy load (${link(keys.redis)}) is done.</li>
+<li>The insurance check at sign-up (${link(keys.eligibility)}) is due in ${monthOf(elig.dueDate)}.</li>
+<li>Real-time profile updates (${keys.webhooks}) ship in ${hooks.fixVersions[0] || 'Release 2.4'}.</li>
+</ul>
+<h2>Background</h2>
+<p>We originally planned sign-in for ${humanDates(shift(authDue, -14))}, before the security review added work.</p>
+<p>Pen-test finding SEC-12 must be closed before launch. The steering group next meets on ${humanDates(day(9))}.</p>
+<p>Goal for the spring intake: registration in under 5 minutes.</p>`;
+}
+
+async function stepStatusPage() {
+  const state = await getSampleState();
+  const keys = state?.issues;
+  if (!keys?.auth) throw new Error('Create the Jira issues first.');
+  const facts = {};
+  let site = '';
+  for (const id of ['auth', 'redis', 'eligibility', 'webhooks']) {
+    const raw = await getIssueRaw(keys[id]);
+    site = site || siteUrlFrom(raw);
+    facts[keys[id]] = computeAnchors(raw);
+  }
+  const body = statusPage(site, keys, facts);
+
+  const space = await confluence(route`/wiki/api/v2/spaces?keys=${SPACE_KEY}`);
+  const spaceId = space.body?.results?.[0]?.id;
+  if (!spaceId) throw new Error('Create the Confluence space first.');
+  const found = await confluence(route`/wiki/api/v2/pages?space-id=${spaceId}&title=${STATUS_TITLE}&body-format=storage`);
+  const existing = found.body?.results?.[0];
+  let pageId;
+  if (existing) {
+    // Reset: write the page again from today's ticket facts.
+    const current = await confluence(route`/wiki/api/v2/pages/${existing.id}`);
+    const r = await confluence(route`/wiki/api/v2/pages/${existing.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        id: existing.id,
+        status: 'current',
+        title: STATUS_TITLE,
+        body: { representation: 'storage', value: body },
+        version: { number: (current.body?.version?.number || 1) + 1, message: 'Reset by the explain2 sample' },
+      }),
+    });
+    if (!r.ok) throw new Error(`Could not reset "${STATUS_TITLE}": ${errText(r)}`);
+    pageId = existing.id;
+  } else {
+    const r = await confluence(route`/wiki/api/v2/pages`, {
+      method: 'POST',
+      body: JSON.stringify({ spaceId, status: 'current', title: STATUS_TITLE, body: { representation: 'storage', value: body } }),
+    });
+    if (!r.ok) throw new Error(`Could not create page "${STATUS_TITLE}": ${errText(r)}`);
+    pageId = r.body?.id;
+  }
+  await kvs.set(STATE_KEY, { ...state, statusPageId: String(pageId) });
+  return { statusPageId: String(pageId) };
+}
+
 export async function runSampleStep(step, accountId) {
   if (!(await isJiraAdmin(accountId))) throw new Error('Only Jira administrators can load the sample project.');
   switch (step) {
@@ -327,6 +414,8 @@ export async function runSampleStep(step, accountId) {
       return stepWorkflow();
     case 'confluence':
       return stepConfluence();
+    case 'status':
+      return stepStatusPage();
     default:
       throw new Error(`Unknown step ${step}`);
   }
