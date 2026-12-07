@@ -167,8 +167,22 @@ function valueInQuote(field, value, quote) {
  * Keeps only claims that pass every check. Returns the kept claims and, for
  * the record, why the others were dropped.
  */
+/**
+ * A table cell such as "Done" is too short to stand as a quote, but its row
+ * names the ticket. Returns that row when exactly one line holds both the
+ * cell and the ticket's key, so the statement is tied to the right ticket.
+ */
+function rowOf(lines, quote, issueKey) {
+  const q = normalise(quote);
+  const k = issueKey.toLowerCase();
+  if (!q) return null;
+  const rows = lines.filter((l) => l.includes('|') && normalise(l).includes(q) && normalise(l).includes(k));
+  return rows.length === 1 ? rows[0].replace(/^[\s|]+|[\s|]+$/g, '') : null;
+}
+
 export function verifyClaims(raw, pageText, issueKeys) {
   const text = normalise(pageText);
+  const lines = String(pageText || '').split('\n');
   const keys = new Set(issueKeys);
   const kept = [];
   const rejected = [];
@@ -178,7 +192,8 @@ export function verifyClaims(raw, pageText, issueKeys) {
     const issueKey = String(c?.issueKey || '').trim().toUpperCase();
     const field = String(c?.field || '').trim();
     let value = String(c?.value ?? '').trim();
-    const quote = String(c?.quote || '').trim().replace(/^["“']|["”']$/g, '');
+    let quote = String(c?.quote || '').trim().replace(/^["“']|["”']$/g, '');
+    if (normalise(quote).length < 8) quote = rowOf(lines, quote, issueKey) || quote;
     const reject = (why) => rejected.push({ issueKey, field, value, quote, why });
 
     if (!keys.has(issueKey)) { reject('ticket not linked from the page'); continue; }

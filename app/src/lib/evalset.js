@@ -184,4 +184,30 @@ export const EVAL_CASES = [
     ],
     decoys: 1, // the old date
   },
+  {
+    // The shape of a public release plan: one row per feature, the ticket in its own
+    // cell, and a status cell that is often a single word.
+    id: 'roadmap-table',
+    title: 'Patient app — what patients get',
+    tickets: pick('APP-1', 'APP-2', 'APP-3', 'APP-6'),
+    text: `<h2>Coming in Release 3</h2>
+<table><tbody>
+<tr><th>Feature</th><th>Ticket</th><th>What patients get</th><th>Status</th></tr>
+<tr><td>Single sign-on</td><td><a href="https://example.atlassian.net/browse/APP-1">APP-1</a></td><td>One login for every clinic</td><td>Ships in Release 3</td></tr>
+<tr><td>Faster registration</td><td><a href="https://example.atlassian.net/browse/APP-2">APP-2</a></td><td>No more errors at busy times</td><td>Done</td></tr>
+<tr><td>Instant insurance check</td><td><a href="https://example.atlassian.net/browse/APP-3">APP-3</a></td><td>Know your cover before booking</td><td>In progress, due 15 February 2027. Nothing is blocking it.</td></tr>
+<tr><td>Text reminders</td><td><a href="https://example.atlassian.net/browse/APP-6">APP-6</a></td><td>Fewer missed appointments</td><td>Done</td></tr>
+</tbody></table>
+<p>We first promised single sign-on for Release 2.</p>
+<p>Goal for 2027: halve missed appointments.</p>`,
+    expect: [
+      ['APP-1', 'release', 'Release 3'],
+      ['APP-2', 'status', 'done'],
+      ['APP-3', 'status', 'in progress'],
+      ['APP-3', 'dueDate', '2027-02-15'],
+      ['APP-3', 'blocked', 'not blocked'],
+      ['APP-6', 'status', 'done'],
+    ],
+    decoys: 2, // the old promise, the goal
+  },
 ];

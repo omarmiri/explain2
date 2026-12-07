@@ -155,8 +155,10 @@ Only these kinds of statement count:
 
 Rules:
 - Only statements the page presents as the current plan or state. Skip history ("was planned for", "originally", "last month we said"), goals, targets for metrics, meeting dates, and dates about anything other than a listed ticket.
+- When a listed ticket is "targeted for", "expected in" or "aimed at" a date, that is its due date, not a goal. Goals to skip are outcomes to reach ("cut sign-up time to 5 minutes by April"), not when a ticket is planned.
 - Each statement must be about exactly one ticket in the list. The page may name it by key or by an unmistakable description; if you are not sure which ticket a sentence means, leave it out.
 - If one sentence makes statements about two tickets, list each separately with the same quote.
+- Tables: in the page text, a table row is one line with cells separated by " | ". Each row is about the ticket named in that row. A short cell in a status or timing column ("Done", "In progress", "Ships in Release 3", "Due in March") is a statement about that ticket, as much as a full sentence is. Go through every row. For a row, quote the whole row line, without the leading or trailing " | ".
 - quote must be copied exactly from the page, including punctuation, and must contain the value (the date, the release name, or the status words).
 - Resolve dates without a year from the page's date. "End of January" or "in January" is a month (YYYY-MM), not a day.
 - Do not guess. An empty list is a fine answer.`;

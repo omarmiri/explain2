@@ -63,6 +63,24 @@ test('case ids are unique and there is a mix of decoys and statements', () => {
   assert.ok(EVAL_CASES.reduce((n, c) => n + (c.decoys || 0), 0) >= 8);
 });
 
+test('a one-word table cell is quoted as its row, tied to the row ticket', () => {
+  const text = storageToText(EVAL_CASES.find((c) => c.id === 'roadmap-table').text);
+  const keys = ['APP-1', 'APP-2', 'APP-3', 'APP-6'];
+  const { claims } = verifyClaims(
+    [
+      { issueKey: 'APP-2', field: 'status', value: 'done', quote: 'Done' },
+      { issueKey: 'APP-6', field: 'status', value: 'done', quote: 'Done' },
+    ],
+    text,
+    keys
+  );
+  assert.equal(claims.length, 2);
+  assert.match(claims[0].quote, /^Faster registration \| APP-2 \| .* \| Done$/);
+  assert.match(claims[1].quote, /^Text reminders \| APP-6 \|/);
+  // "Done" is in two rows, but neither names APP-1: no row to fall back on.
+  assert.equal(verifyClaims([{ issueKey: 'APP-1', field: 'status', value: 'done', quote: 'Done' }], text, keys).claims.length, 0);
+});
+
 test('a quote may run across table cells', () => {
   const text = storageToText(EVAL_CASES.find((c) => c.id === 'table').text);
   const { claims } = verifyClaims([{ issueKey: 'APP-4', field: 'dueDate', value: '2027-01-18', quote: 'APP-4 profile sync In progress 18 January 2027' }], text, ['APP-4']);
