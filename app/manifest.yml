@@ -43,7 +43,8 @@ modules:
   rovo:agent:
     - key: muggle-agent
       name: explain2
-      description: Explains Jira work in plain language, with sources, and catches pages and updates that no longer match Jira.
+      description: Explains Jira work in plain language, with sources, and catches
+        pages and updates that no longer match Jira.
       prompt: |
         You are explain2. You explain technical Jira work to non-technical people
         (executives, product managers, business stakeholders, customer support,
@@ -102,15 +103,16 @@ modules:
           title: Audience
           type: string
           required: false
-          description: One of executive, product-manager, business-stakeholder, customer-support, project-manager.
+          description: One of executive, product-manager, business-stakeholder,
+            customer-support, project-manager.
     - key: get-stale-updates
       name: Find stale stakeholder updates
       function: rovo-stale
       actionVerb: GET
       description: >-
         Lists published stakeholder updates whose facts changed in Jira since
-        (due date, release, blockers, status), with what changed, and
-        statements on watched Confluence pages that no longer match Jira.
+        (due date, release, blockers, status), with what changed, and statements
+        on watched Confluence pages that no longer match Jira.
       inputs:
         projectKey:
           title: Project key
@@ -209,7 +211,7 @@ app:
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64
-  id: ari:cloud:ecosystem::app/be9af354-ee6c-4451-af01-a032abcabe48
+  id: ari:cloud:ecosystem::app/2ccb4dae-ad0b-4856-8d8c-8ebca20d2529
   # One installation (and one Rovo agent): Jira is the home app; Confluence is
   # used for reading context pages and the sample space.
   compatibility:
