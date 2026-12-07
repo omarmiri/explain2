@@ -330,12 +330,13 @@ async function waitForJob(jobId) {
 }
 
 /** The three things a person can do about a statement that no longer matches Jira. */
-function MismatchActions({ p, c, siteUrl, onPages }) {
+function MismatchActions({ p, c, siteUrl, onPages, onDone }) {
   const [mode, setMode] = useState(null); // comment | jira
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
+  const OUTCOME = { commentOnPage: 'page', fixJira: 'jira', ignoreClaim: 'ignore' };
   const run = async (method, extra = {}) => {
     setBusy(true);
     setError(null);
@@ -343,6 +344,7 @@ function MismatchActions({ p, c, siteUrl, onPages }) {
       const res = await invoke(method, { pageId: p.pageId, claimId: c.id, ...extra });
       if (res?.error) throw new Error(res.error);
       setMode(null);
+      onDone?.(OUTCOME[method]); // before the pages change, so the ending replaces the row in one render
       onPages(res.pages);
     } catch (e) {
       setError(e.message || String(e));
@@ -439,9 +441,9 @@ function Sides({ c }) {
   );
 }
 
-function ClaimRow({ p, c, siteUrl, onPages, open, onOpen }) {
+function ClaimRow({ p, c, siteUrl, onPages, open, onOpen, onDone }) {
   const bad = c.check?.state === 'mismatch' && !c.dismissed;
-  if (bad && open) return <Resolver p={p} c={c} siteUrl={siteUrl} onPages={onPages} onClose={() => onOpen(null)} />;
+  if (bad && open) return <Resolver p={p} c={c} siteUrl={siteUrl} onPages={onPages} onClose={() => onOpen(null)} onDone={onDone} />;
   return (
     <li className={`claim ${bad ? 'claim--bad' : ''}`}>
       <div className="claim__head">
@@ -495,7 +497,7 @@ const EXPLAIN_FOR = [
   { audience: 'customer-support', label: 'the support team' },
 ];
 
-function Resolver({ p, c, siteUrl, onPages, onClose }) {
+function Resolver({ p, c, siteUrl, onPages, onClose, onDone }) {
   const [step, setStep] = useState(0);
   const [reader, setReader] = useState(EXPLAIN_FOR[0]);
   const [explaining, setExplaining] = useState(false);
@@ -576,7 +578,7 @@ function Resolver({ p, c, siteUrl, onPages, onClose }) {
           </>
         )}
 
-        {step === 2 && <MismatchActions p={p} c={c} siteUrl={siteUrl} onPages={onPages} />}
+        {step === 2 && <MismatchActions p={p} c={c} siteUrl={siteUrl} onPages={onPages} onDone={onDone} />}
       </div>
 
       <div className="stepper__nav">
@@ -592,6 +594,86 @@ function Resolver({ p, c, siteUrl, onPages, onClose }) {
           <button className="btn btn--primary stepper__next" onClick={() => setStep(step + 1)}>Next →</button>
         ) : (
           <button className="link-btn link-btn--quiet stepper__next" onClick={onClose}>Close</button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * What happened after Decide, said plainly. "Handled", not "resolved": a
+ * comment leaves the page as it was until its author edits it, and only then
+ * does explain2 see the two sides agree.
+ */
+function Ending({ p, done, live, siteUrl, onPages, handled, remaining, onNext, onBack }) {
+  const { c, outcome } = done;
+  const open = (url) => (e) => { e.preventDefault(); router.open(url); };
+  const agrees = live?.check?.state === 'match';
+  const undoIgnore = () =>
+    invoke('ignoreClaim', { pageId: p.pageId, claimId: c.id, undo: true }).then((r) => {
+      if (r?.pages) { onBack(); onPages(r.pages); }
+    });
+
+  const text = {
+    page: {
+      title: "Comment sent to the page's author",
+      lines: [
+        <>Comment added to the page{live?.flag?.url && <> · <a href={live.flag.url} onClick={open(live.flag.url)}>See comment</a></>}</>,
+        'The page text is unchanged; its author decides the new wording',
+        `${c.issueKey} in Jira is unchanged`,
+        'explain2 marks it matching once the page is edited',
+      ],
+    },
+    jira: {
+      title: 'Jira now matches the page',
+      lines: [
+        <>{c.fix?.label || 'Changed'} on <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} /></>,
+        'The page is unchanged',
+        agrees ? 'explain2 checked again: the page and Jira agree' : 'explain2 is checking it again',
+      ],
+    },
+    ignore: {
+      title: 'Set aside',
+      lines: [
+        'Nothing changed on the page or in Jira',
+        'Hidden until the page or the ticket changes',
+        <button className="link-btn" onClick={undoIgnore}>Stop ignoring</button>,
+      ],
+    },
+  }[outcome];
+
+  const total = handled + remaining;
+  return (
+    <li className="claim claim--open ending" aria-live="polite">
+      <div className="ending__head">
+        <span className="ending__mark" aria-hidden="true">✓</span>
+        <div>
+          <p className="ending__title">{text.title}</p>
+          <p className="muted small">
+            {p.title} · <IssueLink siteUrl={siteUrl} issueKey={c.issueKey} />
+          </p>
+        </div>
+      </div>
+      <blockquote className="claim__quote ending__quote">“{tidyQuote(c.quote)}”</blockquote>
+      <p className="label ending__label">What happened</p>
+      <ul className="ending__list">
+        {text.lines.map((line, i) => <li key={i}>{line}</li>)}
+      </ul>
+      <div className="ending__progress">
+        <p>
+          <strong>{handled} of {total}</strong> handled on this page
+          <span className="muted small"> · {remaining ? `${remaining} more ${remaining === 1 ? 'needs' : 'need'} attention` : 'nothing left out of step'}</span>
+        </p>
+        <div className="ending__bar" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={handled}>
+          <span style={{ width: `${total ? (handled / total) * 100 : 100}%` }} />
+        </div>
+      </div>
+      <div className="stepper__nav">
+        <button className="link-btn" onClick={onBack}>Back to the list</button>
+        {remaining ? (
+          <button className="btn btn--primary stepper__next" onClick={onNext}>Resolve the next one →</button>
+        ) : (
+          <button className="btn btn--primary stepper__next" onClick={onBack}>Done</button>
         )}
       </div>
     </li>
@@ -656,9 +738,28 @@ function InlineExplanation({ result }) {
 function PageCard({ p, siteUrl, onRemoved, onPages }) {
   const [showAll, setShowAll] = useState(false);
   const [openId, setOpenId] = useState(null); // the one mismatch being resolved
+  const [done, setDone] = useState(null); // { c, outcome }: the ending shown after Decide
+  const [fixed, setFixed] = useState(() => new Set()); // set in Jira during this visit; they now match
   const [error, setError] = useState(null);
   const claims = p.claims || [];
   const bad = claims.filter((c) => c.check?.state === 'mismatch' && !c.dismissed);
+  // Handled: a comment went to the page, it was set aside, or Jira was changed to match.
+  const handledIds = new Set(claims.filter((c) => (c.check?.state === 'mismatch' && (c.flag || c.dismissed)) || fixed.has(c.id)).map((c) => c.id));
+  if (done) handledIds.add(done.c.id); // counted at once, before the refreshed page record arrives
+  const needs = bad.filter((c) => !c.flag && !handledIds.has(c.id));
+
+  const finish = (outcome) => {
+    const c = claims.find((x) => x.id === openId);
+    if (!c) return;
+    if (outcome === 'jira') setFixed(new Set([...fixed, c.id]));
+    setDone({ c, outcome });
+    setOpenId(null);
+  };
+  const resolveNext = () => {
+    const next = needs[0];
+    setDone(null);
+    setOpenId(next ? next.id : null);
+  };
   const rest = claims.filter((c) => !(c.check?.state === 'mismatch' && !c.dismissed));
   const ignored = claims.filter((c) => c.dismissed).length;
   const tone = bad.length ? 'bad' : claims.length ? 'good' : 'quiet';
@@ -693,10 +794,32 @@ function PageCard({ p, siteUrl, onRemoved, onPages }) {
         </p>
       ) : (
         <ul className="claims">
-          {bad.map((c) => (
-            <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} open={openId === c.id} onOpen={setOpenId} />
+          {done && (
+            <Ending
+              p={p}
+              done={done}
+              live={claims.find((x) => x.id === done.c.id)}
+              siteUrl={siteUrl}
+              onPages={onPages}
+              handled={handledIds.size}
+              remaining={needs.length}
+              onNext={resolveNext}
+              onBack={() => setDone(null)}
+            />
+          )}
+          {bad.filter((c) => c.id !== done?.c.id).map((c) => (
+            <ClaimRow
+              key={c.id}
+              p={p}
+              c={c}
+              siteUrl={siteUrl}
+              onPages={onPages}
+              open={openId === c.id}
+              onOpen={(id) => { setDone(null); setOpenId(id); }}
+              onDone={finish}
+            />
           ))}
-          {(showAll || !bad.length) && rest.map((c) => <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} />)}
+          {(showAll || !bad.length) && rest.filter((c) => c.id !== done?.c.id).map((c) => <ClaimRow key={c.id} p={p} c={c} siteUrl={siteUrl} onPages={onPages} />)}
         </ul>
       )}
       <div className="card__foot card__actions">
