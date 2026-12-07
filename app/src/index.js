@@ -7,7 +7,7 @@ import { AUDIENCES } from './lib/audiences';
 import { computeAnchors, diffAnchors, healthOf } from './lib/anchors';
 import { saveStatement, getStatement, putStatement, statementsForIssue, allStatements, refreshStatement } from './lib/ledger';
 import { translationToAdf, correctionToAdf, postComment } from './lib/publish';
-import { getIssueRaw } from './lib/context';
+import { getIssueRaw, explain2PageUrl, getSiteUrl } from './lib/context';
 import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
 import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey } from './lib/access';
@@ -463,7 +463,11 @@ export async function rovoWatchPage(payload, context) {
   try {
     const input = await prepareWatch(pageId, accountId);
     await startJob('watch', accountId, input);
-    return 'explain2 is now reading the page. In about a minute its statements about Jira tickets appear on the explain2 page in Jira, and explain2 checks them again whenever a ticket or the page changes, and daily.';
+    const url = await explain2PageUrl();
+    return {
+      result: 'explain2 is now reading the page. In about a minute its statements about Jira tickets appear on the explain2 page, and explain2 checks them again whenever a ticket or the page changes, and daily.',
+      explain2Page: url || undefined,
+    };
   } catch (e) {
     if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
     return e.message || String(e);
@@ -479,6 +483,8 @@ export async function rovoStaleUpdates(payload, context) {
   const live = await visibleAnchors(statements.map((s) => s.issueId), accountId);
   const checked = await Promise.all(statements.filter((s) => live[s.issueId]).map((s) => refreshStatement(s, live[s.issueId].anchors)));
   const stale = checked.filter((s) => s.health !== 'fresh');
+  const decideAt = await explain2PageUrl();
+  const site = await getSiteUrl();
   const pages = (await watchedFor(accountId)).map((p) => ({
     ...p,
     claims: p.claims.filter((c) => c.check?.state === 'mismatch' && !c.dismissed && (!project || c.issueKey.startsWith(`${project}-`))),
@@ -494,6 +500,7 @@ export async function rovoStaleUpdates(payload, context) {
         pageSays: c.quote,
         jiraSays: humanDates(jiraSays(c)),
         alreadyFlagged: c.flag ? 'a comment was added to the page' : undefined,
+        decideAt: decideAt || undefined,
       })),
     ),
     stale: stale.map((s) => ({
@@ -503,6 +510,8 @@ export async function rovoStaleUpdates(payload, context) {
       publishedOn: humanDates(s.createdAt.slice(0, 10)),
       health: s.health === 'wrong' ? 'now wrong' : 'out of date',
       whatChanged: s.drift.map((d) => humanDates(`${d.label}: ${d.was} → ${d.now} (${d.note})`)),
+      correctAt: site ? `${site}/browse/${s.issueKey}` : undefined, // the panel there drafts the correction
     })),
+    explain2Page: decideAt || undefined,
   };
 }

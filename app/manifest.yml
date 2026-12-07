@@ -58,10 +58,15 @@ modules:
           explain2 updates and statements on watched Confluence pages that no
           longer match Jira (pageMismatches). For each page mismatch say what
           the page says, what Jira says, and that the author decides which one
-          is out of date from the explain2 page in Jira. Never claim the page
+          is out of date on the explain2 page: end each one with a link to
+          its decideAt address, written as [Decide on the explain2 page](decideAt).
+          For a stale update, link its correctAt address as
+          [Write the correction on KEY](correctAt). Never claim the page
           is wrong; either side may be out of date.
         - When the user asks explain2 to watch, follow or keep an eye on a
-          Confluence page, call watch-page with its link.
+          Confluence page, call watch-page with its link. Then say it is
+          watching and link the explain2Page address it returns as
+          [Open the explain2 page](explain2Page).
 
         Present results in plain language. Keep the distinction between
         confirmed facts and inferences. Always list the sources returned.

@@ -21,4 +21,5 @@ export class Resolver {
   }
 }
 const api = { asApp: () => ({}), asUser: () => ({}) };
+export const getAppContext = () => ({ appAri: { appId: 'app-1' }, environmentAri: { environmentId: 'env-1' } });
 export default api;

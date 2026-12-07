@@ -1,4 +1,4 @@
-import api, { route } from '@forge/api';
+import api, { route, getAppContext } from '@forge/api';
 import { browsableIssueIds, canReadPage } from './access';
 
 /**
@@ -136,6 +136,22 @@ export async function getSiteUrl() {
     // fall through
   }
   return siteUrlCache || '';
+}
+
+/**
+ * The full address of explain2's own page in Jira, for links people can open
+ * (Rovo answers). Empty if the app context is not available.
+ */
+export async function explain2PageUrl() {
+  try {
+    const ctx = getAppContext();
+    const appId = ctx?.appAri?.appId;
+    const envId = ctx?.environmentAri?.environmentId;
+    const site = await getSiteUrl();
+    return appId && envId && site ? `${site}/jira/apps/${appId}/${envId}` : '';
+  } catch {
+    return '';
+  }
 }
 
 async function cqlSearch(cql, limit) {
