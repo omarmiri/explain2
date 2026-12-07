@@ -102,6 +102,8 @@ function systemPrompt(audienceKey) {
 
 Reader: ${a.label}. ${a.guidance}
 
+Length: ${a.length} Put the most important sentence first in every section; extra sentences are cut from the end. Shorter never means dropping a date, a blocker or a risk that changes a decision; cut background first.
+
 Rules:
 - Use only the SOURCES provided. Cite source ids on every sentence.
 - Mark a sentence "confirmed" only if a cited source states it. Otherwise mark it "inferred".
@@ -193,8 +195,25 @@ export function salvageLeakedParams(translation) {
   return translation;
 }
 
-export function ground(translation, sources) {
+/**
+ * Holds each section to the reader's length. Sentences are kept in the
+ * model's order (most important first); risks always keep at least two, so a
+ * short version never hides a second risk.
+ */
+export function capLength(translation, limits) {
+  if (!limits) return translation;
+  for (const section of SECTIONS) {
+    const list = asList(translation[section]);
+    let max = limits[section] ?? (section === 'explanation' ? limits.explanation : limits.section);
+    if (section === 'risks') max = Math.max(max, 2);
+    translation[section] = list.slice(0, max);
+  }
+  return translation;
+}
+
+export function ground(translation, sources, limits) {
   salvageLeakedParams(translation);
+  capLength(translation, limits);
   const valid = new Set(sources.map((s) => s.id));
   const stats = { claims: 0, confirmed: 0, inferred: 0, downgraded: 0, droppedCitations: 0 };
 
@@ -253,7 +272,7 @@ export async function runTranslation({ audience, issue, sources, gaps }) {
   });
 
   console.log(`llm ${issue.key}: ${Date.now() - started}ms, usage ${JSON.stringify(response?.usage || {})}`);
-  const { translation, stats } = ground(extractArguments(response), sources);
+  const { translation, stats } = ground(extractArguments(response), sources, AUDIENCES[audience]?.limits);
   // Merge retrieval gaps the model may have missed.
   for (const g of gaps) {
     if (!translation.missingContext.includes(g)) translation.missingContext.push(g);

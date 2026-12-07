@@ -46,7 +46,15 @@ async function waitForJob(jobId) {
   throw new Error('This took too long. Try again.');
 }
 
-const fmtDate = (iso) => (iso ? humanDates(String(iso).slice(0, 10)) : '');
+/** A date as people say it. Timestamps use the reader's own day, not UTC's. */
+const fmtDate = (iso) => {
+  if (!iso) return '';
+  const s = String(iso);
+  if (s.length <= 10) return humanDates(s);
+  const d = new Date(s);
+  const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return humanDates(local);
+};
 const fmtValue = (v) => {
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return 'none';
   return humanDates(Array.isArray(v) ? v.join(', ') : String(v));
@@ -217,9 +225,25 @@ function StaleUpdate({ statement, onCorrected }) {
 
 /* ── The explanation itself ───────────────────────────────────────────────── */
 
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** A section folded to its heading; the reader opens what they need. */
+function Fold({ title, note, open, className = '', children }) {
+  return (
+    <details className={`block fold ${className}`} open={open}>
+      <summary>
+        <h3>{title}</h3>
+        {note && <span className="fold__note">{note}</span>}
+      </summary>
+      <div className="fold__body">{children}</div>
+    </details>
+  );
+}
+
 function Explanation({ result, onShare, shareState, shareError }) {
   const t = result.translation;
   const [showOriginal, setShowOriginal] = useState(false);
+  const [allOpen, setAllOpen] = useState(false);
 
   const cited = result.sources.filter((s) => s.cited);
   const uncited = result.sources.filter((s) => !s.cited);
@@ -260,30 +284,36 @@ function Explanation({ result, onShare, shareState, shareError }) {
         </div>
       )}
 
+      <button className="link-btn fold-all" onClick={() => setAllOpen(!allOpen)}>
+        {allOpen ? 'Fold all sections' : 'Open all sections'}
+      </button>
+
       {SECTIONS.map(([key, title]) =>
         t[key]?.length ? (
-          <div key={key} className="block">
-            <h3>{title}</h3>
+          <Fold key={`${key}${allOpen}`} title={title} note={count(t[key].length, 'sentence', 'sentences')} open={allOpen}>
             <Prose claims={t[key]} {...sentenceProps} />
-          </div>
+          </Fold>
         ) : null
       )}
 
       {t.missingContext?.length > 0 && (
-        <div className="block block--ask">
-          <h3>Not written down anywhere yet</h3>
-          <p className="muted">Worth asking the team before you share this.</p>
+        <Fold
+          key={`ask${allOpen}`}
+          className="block--ask"
+          title="Not written down anywhere yet"
+          note={`${count(t.missingContext.length, 'question', 'questions')} to ask before you share this`}
+          open={allOpen}
+        >
           <ul>
             {t.missingContext.map((m, i) => (
               <li key={i}>{m}</li>
             ))}
           </ul>
-        </div>
+        </Fold>
       )}
 
       {t.glossary?.length > 0 && (
-        <div className="block">
-          <h3>Words you might hear</h3>
+        <Fold key={`words${allOpen}`} title="Words you might hear" note={count(t.glossary.length, 'word', 'words')} open={allOpen}>
           <dl className="glossary">
             {t.glossary.map((g, i) => (
               <div key={i}>
@@ -292,7 +322,7 @@ function Explanation({ result, onShare, shareState, shareError }) {
               </div>
             ))}
           </dl>
-        </div>
+        </Fold>
       )}
 
       <div className="block sources">

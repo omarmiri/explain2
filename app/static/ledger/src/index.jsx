@@ -24,6 +24,9 @@ const SAMPLE_STEPS = [
   { step: 'confluence', label: 'Writing the Confluence goals and architecture pages' },
   { step: 'status', label: 'Writing a weekly status page for explain2 to watch' },
 ];
+const RESET_STEP = { step: 'reset', label: 'Putting the sample tickets back and clearing earlier updates' };
+const RESET_NOTE =
+  "Puts the sample tickets' dates, releases and statuses back, removes explain2's own comments on the sample tickets and status page, and clears their updates and watched pages here. Comments people wrote stay.";
 
 const READER = {
   executive: 'an executive',
@@ -37,7 +40,15 @@ const readerOf = (s) => READER[s.audience] || String(s.audienceLabel || 'a reade
 const healthOf = (s) => (s.status === 'corrected' ? 'corrected' : s.health || 'fresh');
 
 // Dates the way people say them ("4 January 2027"), matching the issue panel.
-const fmtDate = (iso) => (iso ? humanDates(String(iso).slice(0, 10)) : '');
+/** A date as people say it. Timestamps use the reader's own day, not UTC's. */
+const fmtDate = (iso) => {
+  if (!iso) return '';
+  const s = String(iso);
+  if (s.length <= 10) return humanDates(s);
+  const d = new Date(s);
+  const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return humanDates(local);
+};
 
 const fmtValue = (v) => {
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return 'none';
@@ -202,17 +213,22 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
   const [state, setState] = useState(undefined);
   const [running, setRunning] = useState(null);
   const [error, setError] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const [steps, setSteps] = useState(SAMPLE_STEPS);
 
   useEffect(() => {
     invoke('getSampleState').then(setState).catch(() => setState(null));
   }, []);
 
-  const load = async () => {
+  const load = async (reset = false) => {
+    const plan = reset ? [RESET_STEP, ...SAMPLE_STEPS] : SAMPLE_STEPS;
+    setSteps(plan);
+    setConfirming(false);
     setError(null);
     try {
-      for (let i = 0; i < SAMPLE_STEPS.length; i++) {
+      for (let i = 0; i < plan.length; i++) {
         setRunning(i);
-        const res = await invoke('runSampleStep', { step: SAMPLE_STEPS[i].step });
+        const res = await invoke('runSampleStep', { step: plan[i].step });
         if (!res?.ok) throw new Error(res?.error || 'Something went wrong.');
         if (res.jobId) await waitForJob(res.jobId); // explain2 reads the new status page
       }
@@ -232,9 +248,17 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
     return (
       <p className="sample-line">
         Sample project loaded. Try it: translate <IssueLink siteUrl={siteUrl} issueKey={story} /> for a product manager, publish, then move its due date.{' '}
-        <button className="link-btn" onClick={load} disabled={running !== null}>
-          {running !== null ? `${SAMPLE_STEPS[running].label}…` : 'Reset sample'}
-        </button>
+        {running !== null ? (
+          <span className="muted">{steps[running].label}…</span>
+        ) : confirming ? (
+          <>
+            <span className="muted">{RESET_NOTE}</span>{' '}
+            <button className="btn btn--subtle" onClick={() => load(true)}>Reset</button>{' '}
+            <button className="link-btn" onClick={() => setConfirming(false)}>Cancel</button>
+          </>
+        ) : (
+          <button className="link-btn" onClick={() => setConfirming(true)}>Reset sample</button>
+        )}
         {error && <span className="error"> {error}</span>}
       </p>
     );
@@ -255,15 +279,23 @@ function SampleCard({ siteUrl, onLoaded, compact }) {
         )}
         {running !== null && (
           <div className="progress" role="status">
-            <div className="progress__bar" style={{ width: `${((running + 0.5) / SAMPLE_STEPS.length) * 100}%` }} />
-            <span>{SAMPLE_STEPS[running].label}…</span>
+            <div className="progress__bar" style={{ width: `${((running + 0.5) / steps.length) * 100}%` }} />
+            <span>{steps[running].label}…</span>
           </div>
         )}
         {error && <p className="error">{error}</p>}
       </div>
-      <button className="btn btn--primary" onClick={load} disabled={running !== null}>
-        {running !== null ? 'Working…' : state?.loadedAt ? 'Load it again' : 'Load sample project'}
-      </button>
+      {confirming ? (
+        <div className="sample__confirm">
+          <p className="muted">{RESET_NOTE}</p>
+          <button className="btn btn--primary" onClick={() => load(true)}>Reset</button>{' '}
+          <button className="link-btn" onClick={() => setConfirming(false)}>Cancel</button>
+        </div>
+      ) : (
+        <button className="btn btn--primary" onClick={() => (state?.loadedAt ? setConfirming(true) : load(false))} disabled={running !== null}>
+          {running !== null ? 'Working…' : state?.loadedAt ? 'Reset the sample' : 'Load sample project'}
+        </button>
+      )}
     </section>
   );
 }

@@ -141,3 +141,25 @@ test('an answer with no structured content is an error', () => {
   assert.throws(() => extractArguments(reply({ content: 'Sorry, I cannot.' })), /structured translation/);
   assert.throws(() => extractArguments({}), /structured translation/);
 });
+
+test('every reader has a length, and executives get the shortest', async () => {
+  const { AUDIENCES } = await import('../src/lib/audiences');
+  for (const [key, a] of Object.entries(AUDIENCES)) assert.ok(a.length && a.length.length > 20, key);
+  assert.match(AUDIENCES.executive.length, /shortest/i);
+});
+
+test('each reader is held to their length, most important first, risks keep two', async () => {
+  const { AUDIENCES } = await import('../src/lib/audiences');
+  const many = (n) => Array.from({ length: n }, (_, i) => claim(`Sentence ${i + 1}.`));
+  const t = ground(
+    { title: 'x', explanation: many(5), whyItMatters: many(4), customerImpact: many(4), risks: many(4), progress: many(4) },
+    SOURCES,
+    AUDIENCES.executive.limits,
+  ).translation;
+  assert.deepEqual(t.explanation.map((c) => c.text), ['Sentence 1.', 'Sentence 2.']);
+  assert.equal(t.whyItMatters.length, 1);
+  assert.equal(t.risks.length, 2);
+  const pm = ground({ title: 'x', explanation: many(5), whyItMatters: many(4), customerImpact: [], risks: [], progress: many(5) }, SOURCES, AUDIENCES['project-manager'].limits).translation;
+  assert.equal(pm.progress.length, 4);
+  for (const a of Object.values(AUDIENCES)) assert.ok(a.limits?.explanation && a.limits?.section, a.label);
+});

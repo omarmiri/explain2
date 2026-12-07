@@ -4,6 +4,8 @@ import { isJiraAdmin } from './access';
 import { getIssueRaw, getSiteUrl } from './context';
 import { computeAnchors } from './anchors';
 import { humanDates } from './dates';
+import { allStatements } from './ledger';
+import { allWatched, unwatch } from './pages';
 
 /**
  * "Load explain2 sample project" — so judges and new users can try explain2 in two
@@ -243,8 +245,113 @@ async function stepWorkflow() {
       state.commented = [...(state.commented || []), spec.id];
     }
   }
+  // The weekly status page says sign-in has nothing blocking it; Jira says
+  // the certificate renewal blocks it. That is one of the planted mismatches.
+  if (keys.auth && keys.cert) await ensureBlocks(keys.cert, keys.auth);
   await kvs.set(STATE_KEY, state);
   return { done: true };
+}
+
+/** `blocker` blocks `blocked`, once. */
+async function ensureBlocks(blocker, blocked) {
+  // On the blocked issue, the link shows the blocker as its inwardIssue ("is blocked by").
+  const links = async () => (await jira(route`/rest/api/3/issue/${blocked}?fields=issuelinks`)).body?.fields?.issuelinks || [];
+  const right = (l) => l.type?.name === 'Blocks' && l.inwardIssue?.key === blocker;
+  const wrong = (l) => l.type?.name === 'Blocks' && l.outwardIssue?.key === blocker;
+  const before = await links();
+  if (before.some(right)) return;
+  const had = new Set(before.map((l) => l.id));
+  const post = (inward, outward) =>
+    jira(route`/rest/api/3/issueLink`, { method: 'POST', body: JSON.stringify({ type: { name: 'Blocks' }, inwardIssue: { key: inward }, outwardIssue: { key: outward } }) });
+  await post(blocked, blocker);
+  // Jira's POST naming is easy to read backwards: check, and swap if it came out reversed.
+  const reversed = (await links()).find((l) => wrong(l) && !had.has(l.id)); // only the one we just made
+  if (reversed) {
+    await jira(route`/rest/api/3/issueLink/${reversed.id}`, { method: 'DELETE' });
+    await post(blocker, blocked);
+  }
+}
+
+/* ── Reset: back to how a fresh install looks ─────────────────────────────── */
+
+/**
+ * Puts the sample back to its starting point so a demo starts clean:
+ * ticket dates, releases and statuses as first created (dates relative to
+ * today); explain2's own published comments on the sample tickets and pages
+ * removed (the sample's seed comments and anyone else's are kept); the ledger
+ * and watched sample pages cleared; the space description up to date. The
+ * later steps then rewrite the status page and watch it again.
+ */
+async function stepReset() {
+  const state = await getSampleState();
+  const keys = state?.issues || {};
+  const sampleKeys = new Set(Object.values(keys));
+  const me = (await jira(route`/rest/api/3/myself`)).body?.accountId; // the app's own account
+  const seeds = new Set(ISSUES.map((i) => i.comment).filter(Boolean));
+  const report = { tickets: 0, comments: 0, pageComments: 0, updates: 0, pages: 0 };
+
+  // Releases: unreleased, dates relative to today.
+  const project = await jira(route`/rest/api/3/project/${PROJECT_KEY}`);
+  const dates = { 'Release 2.4': day(21), 'Release 2.5': day(49) };
+  for (const v of project.body?.versions || []) {
+    if (!dates[v.name]) continue;
+    await jira(route`/rest/api/3/version/${v.id}`, { method: 'PUT', body: JSON.stringify({ released: false, releaseDate: dates[v.name] }) });
+  }
+
+  for (const spec of ISSUES) {
+    const key = keys[spec.id];
+    if (!key) continue;
+    const fields = { duedate: spec.due != null ? day(spec.due) : null, fixVersions: spec.version ? [{ name: spec.version }] : [] };
+    const r = await jira(route`/rest/api/2/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields }) });
+    if (r.ok) report.tickets++;
+    const want = spec.status || 'To Do';
+    const t = await jira(route`/rest/api/3/issue/${key}/transitions`);
+    const now = (await jira(route`/rest/api/3/issue/${key}?fields=status`)).body?.fields?.status?.name;
+    const match = now !== want && (t.body?.transitions || []).find((x) => x.to?.name === want || x.name === want);
+    if (match) await jira(route`/rest/api/3/issue/${key}/transitions`, { method: 'POST', body: JSON.stringify({ transition: { id: match.id } }) });
+
+    // explain2's published updates and corrections; never the seed comments or anyone else's.
+    const comments = await jira(route`/rest/api/2/issue/${key}/comment?maxResults=100`);
+    for (const c of comments.body?.comments || []) {
+      if (!me || c.author?.accountId !== me || seeds.has(String(c.body || '').trim())) continue;
+      const d = await jira(route`/rest/api/2/issue/${key}/comment/${c.id}`, { method: 'DELETE' });
+      if (d.ok) report.comments++;
+    }
+  }
+
+  // The ledger of published updates for the sample tickets.
+  for (const st of await allStatements()) {
+    if (!sampleKeys.has(st.issueKey)) continue;
+    await kvs.delete(`stmt:${st.id}`);
+    report.updates++;
+  }
+
+  // Watched pages about the sample, and explain2's comments on them.
+  for (const p of await allWatched()) {
+    if (!(p.issueKeys || []).length || !p.issueKeys.every((k) => sampleKeys.has(k))) continue;
+    const fc = await confluence(route`/wiki/api/v2/pages/${p.pageId}/footer-comments?limit=100`);
+    for (const c of fc.body?.results || []) {
+      if (!me || c.version?.authorId !== me) continue;
+      const d = await confluence(route`/wiki/rest/api/content/${c.id}`, { method: 'DELETE' });
+      if (d.ok) report.pageComments++;
+      else console.log(`reset: page comment ${c.id} not removed (HTTP ${d.status})`);
+    }
+    await unwatch(p.pageId);
+    report.pages++;
+  }
+
+  // Space description from before the rename.
+  const space = await confluence(route`/wiki/rest/api/space/${SPACE_KEY}`);
+  if (space.ok) {
+    const r = await confluence(route`/wiki/rest/api/space/${SPACE_KEY}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name: SPACE_NAME, description: { plain: { value: 'Sample space created by explain2.', representation: 'plain' } } }),
+    });
+    if (!r.ok) console.log(`reset: space description not updated (HTTP ${r.status})`);
+  }
+
+  console.log('sample reset', JSON.stringify(report));
+  return report;
 }
 
 /* ── Step 4: Confluence space and pages ───────────────────────────────────── */
@@ -405,6 +512,8 @@ async function stepStatusPage() {
 export async function runSampleStep(step, accountId) {
   if (!(await isJiraAdmin(accountId))) throw new Error('Only Jira administrators can load the sample project.');
   switch (step) {
+    case 'reset':
+      return stepReset();
     case 'project':
       return stepProject(accountId);
     case 'issues':
