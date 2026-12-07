@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke, router, view } from '@forge/bridge';
 import { humanDates } from '../../../src/lib/dates';
@@ -209,17 +209,45 @@ function UpdateCard({ s, siteUrl, byId }) {
 
 /* ── Sample project ───────────────────────────────────────────────────────── */
 
-/** One card per sample project. */
-function Samples({ siteUrl, onLoaded, compact }) {
+/**
+ * The sample projects, folded into a small control in the page's corner so
+ * the page itself is about the statements. Opens by itself only when no
+ * sample has been loaded yet.
+ */
+function SampleCorner({ siteUrl, onLoaded }) {
   const [list, setList] = useState(null);
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
   useEffect(() => {
-    invoke('getSamples').then(setList).catch(() => setList([]));
+    if (!open) return undefined;
+    const away = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open]);
+  useEffect(() => {
+    invoke('getSamples')
+      .then((l) => {
+        setList(l);
+        if (!l.some((x) => x.state?.loadedAt)) setOpen(true);
+      })
+      .catch(() => setList([]));
   }, []);
-  if (!list) return null;
-  return list.map((sample) => <SampleCard key={sample.id} sample={sample} siteUrl={siteUrl} onLoaded={onLoaded} compact={compact} />);
+  if (!list?.length) return null;
+  return (
+    <details ref={ref} className="samples-corner" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Sample projects</summary>
+      <div className="samples-pop">
+        {list.map((sample) => (
+          <SampleRow key={sample.id} sample={sample} siteUrl={siteUrl} onLoaded={onLoaded} />
+        ))}
+      </div>
+    </details>
+  );
 }
 
-function SampleCard({ sample, siteUrl, onLoaded, compact }) {
+function SampleRow({ sample, siteUrl, onLoaded }) {
   const SAMPLE_STEPS = sampleSteps(sample.pageName);
   const [state, setState] = useState(sample.state);
   const [running, setRunning] = useState(null);
@@ -249,60 +277,38 @@ function SampleCard({ sample, siteUrl, onLoaded, compact }) {
   };
 
   const story = state?.issues?.[sample.lead];
-
-  if (state?.loadedAt && compact) {
-    return (
-      <p className="sample-line">
-        {sample.name} sample loaded. The {sample.pageName} disagrees with Jira about <IssueLink siteUrl={siteUrl} issueKey={story} />: explain the ticket, then decide which side is out of date.{' '}
-        {running !== null ? (
-          <span className="muted">{steps[running].label}…</span>
-        ) : confirming ? (
-          <>
-            <span className="muted">{RESET_NOTE}</span>{' '}
-            <button className="btn btn--subtle" onClick={() => load(true)}>Reset</button>{' '}
-            <button className="link-btn" onClick={() => setConfirming(false)}>Cancel</button>
-          </>
-        ) : (
-          <button className="link-btn" onClick={() => setConfirming(true)}>Reset sample</button>
-        )}
-        {error && <span className="error"> {error}</span>}
-      </p>
-    );
-  }
+  const loaded = Boolean(state?.loadedAt);
 
   return (
-    <section className="sample">
-      <div>
-        <h3>{state?.loadedAt ? `The ${sample.name} sample is ready` : `Sample: ${sample.name}`}</h3>
-        {state?.loadedAt ? (
-          <p>
-            The {sample.pageName} already disagrees with Jira about <IssueLink siteUrl={siteUrl} issueKey={story} />: see it under "Pages explain2 watches" below. Open the ticket and explain it in the explain2 panel to see what Jira means, then decide here which side is out of date.
-          </p>
-        ) : (
-          <p>
-            {sample.pitch} Takes about half a minute.
-          </p>
+    <div className="sample-row">
+      <div className="sample-row__head">
+        <strong>{sample.name}</strong>
+        {running === null && !confirming && (
+          <button className="link-btn" onClick={() => (loaded ? setConfirming(true) : load(false))}>
+            {loaded ? 'Reset' : 'Load'}
+          </button>
         )}
-        {running !== null && (
-          <div className="progress" role="status">
-            <div className="progress__bar" style={{ width: `${((running + 0.5) / steps.length) * 100}%` }} />
-            <span>{steps[running].label}…</span>
-          </div>
-        )}
-        {error && <p className="error">{error}</p>}
       </div>
-      {confirming ? (
-        <div className="sample__confirm">
-          <p className="muted">{RESET_NOTE}</p>
+      {running !== null ? (
+        <div className="progress" role="status">
+          <div className="progress__bar" style={{ width: `${((running + 0.5) / steps.length) * 100}%` }} />
+          <span>{steps[running].label}…</span>
+        </div>
+      ) : confirming ? (
+        <div className="sample-row__confirm">
+          <p>{RESET_NOTE}</p>
           <button className="btn btn--primary" onClick={() => load(true)}>Reset</button>{' '}
           <button className="link-btn" onClick={() => setConfirming(false)}>Cancel</button>
         </div>
+      ) : loaded ? (
+        <p>
+          The {sample.pageName} disagrees with Jira about <IssueLink siteUrl={siteUrl} issueKey={story} />. Explain the ticket in its panel, then decide below.
+        </p>
       ) : (
-        <button className="btn btn--primary" onClick={() => (state?.loadedAt ? setConfirming(true) : load(false))} disabled={running !== null}>
-          {running !== null ? 'Working…' : state?.loadedAt ? 'Reset the sample' : 'Load this sample'}
-        </button>
+        <p>{sample.pitch} About half a minute; Jira admins only.</p>
       )}
-    </section>
+      {error && <p className="error">{error}</p>}
+    </div>
   );
 }
 
@@ -612,7 +618,7 @@ function EvalLine() {
   );
 }
 
-function PagesSection({ siteUrl, refreshKey }) {
+function PagesSection({ siteUrl, refreshKey, first }) {
   const [pages, setPages] = useState(null);
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(null);
@@ -655,9 +661,9 @@ function PagesSection({ siteUrl, refreshKey }) {
   const mismatches = (pages || []).reduce((n, p) => n + (p.claims || []).filter((c) => c.check?.state === 'mismatch' && !c.dismissed).length, 0);
 
   return (
-    <section className="pages">
+    <section className={`pages ${first ? 'pages--first' : ''}`}>
       <div className="section-head">
-        <h2>Pages explain2 watches</h2>
+        {first ? <h1>Pages explain2 watches</h1> : <h2>Pages explain2 watches</h2>}
         {pages?.length > 0 && (
           <button className="link-btn" onClick={recheck} disabled={!!busy}>
             Check again
@@ -780,12 +786,21 @@ function App() {
 
   return (
     <main className="page">
-      <Headline counts={counts} total={list.length} />
+      <SampleCorner siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} />
 
       {list.length === 0 ? (
-        <Samples siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} />
+        <>
+          <PagesSection siteUrl={siteUrl} refreshKey={pagesKey} first />
+          <section className="shared-empty">
+            <h2>Updates shared from tickets</h2>
+            <p className="muted">
+              None yet. When someone shares an explanation from a ticket's explain2 panel, it shows up here, and explain2 keeps checking it against Jira the same way.
+            </p>
+          </section>
+        </>
       ) : (
         <>
+          <Headline counts={counts} total={list.length} />
           <nav className="tabs" aria-label="Filter updates">
             {TABS.map((t) => (
               <button
@@ -819,12 +834,11 @@ function App() {
             </div>
           )}
 
-          <Samples siteUrl={siteUrl} onLoaded={() => { load(); setPagesKey((k) => k + 1); }} compact />
+          <PagesSection siteUrl={siteUrl} refreshKey={pagesKey} />
         </>
       )}
 
       {error && <p className="error">Could not load updates: {error}</p>}
-      <PagesSection siteUrl={siteUrl} refreshKey={pagesKey} />
       <UsageLine />
     </main>
   );

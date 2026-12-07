@@ -214,21 +214,45 @@ button:focus-visible, a:focus-visible {
   outline-offset: 2px;
 }
 
-/* Sample project ------------------------------------------------------------ */
-.sample {
-  display: flex;
-  gap: 24px;
-  align-items: center;
-  justify-content: space-between;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius);
-  padding: 20px 22px;
-  background: var(--paper-sunk);
+/* Sample projects, folded into the top-right corner ------------------------ */
+.samples-corner { float: right; position: relative; z-index: 5; margin: 4px 0 8px 16px; font-size: 13px; }
+.samples-corner > summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--ink-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 12px;
+  background: var(--paper);
+  user-select: none;
 }
-.sample h3 { margin: 0 0 4px; font-size: 16px; }
-.sample p { margin: 0; color: var(--ink-soft); max-width: 60ch; }
-.sample .btn { flex-shrink: 0; }
-.sample-line { margin-top: 28px; font-size: 13px; color: var(--ink-faint); }
+.samples-corner > summary::-webkit-details-marker { display: none; }
+.samples-corner > summary::after { content: ' ▾'; color: var(--ink-faint); }
+.samples-corner[open] > summary::after { content: ' ▴'; }
+.samples-corner > summary:hover { color: var(--ink); border-color: var(--ink-faint); }
+.samples-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(9, 30, 66, 0.15);
+  padding: 4px 14px;
+}
+.sample-row { padding: 10px 0; }
+.sample-row + .sample-row { border-top: 1px solid var(--line); }
+.sample-row__head { display: flex; align-items: baseline; gap: 8px; }
+.sample-row__head .link-btn { margin-left: auto; }
+.sample-row p { margin: 4px 0 0; color: var(--ink-soft); line-height: 1.45; }
+.sample-row__confirm .btn { margin-top: 8px; }
+.pages.pages--first { margin-top: 0; padding-top: 0; border-top: 0; }
+.section-head h1 { font-size: 26px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; margin: 0; }
+.shared-empty { margin-top: 44px; padding-top: 28px; border-top: 1px solid var(--line); }
+.shared-empty h2 { font-size: 20px; font-weight: 650; margin: 0 0 6px; }
+.shared-empty p { margin: 0; max-width: 66ch; }
 
 .progress {
   margin-top: 12px;
@@ -344,6 +368,5 @@ button:focus-visible, a:focus-visible {
 }
 
 @media (max-width: 640px) {
-  .sample { flex-direction: column; align-items: flex-start; }
   .card__issue { margin-left: 0; }
 }
