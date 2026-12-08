@@ -110,7 +110,7 @@ async function stepProject(def, accountId) {
 
 /* ── Step 2: issues ───────────────────────────────────────────────────────── */
 
-async function createIssue(def, spec, keys, typeIds) {
+async function createIssue(def, spec, keys, typeIds, accountId) {
   const fields = {
     project: { key: def.projectKey },
     issuetype: typeIds[spec.type] ? { id: typeIds[spec.type] } : { name: spec.type },
@@ -122,6 +122,8 @@ async function createIssue(def, spec, keys, typeIds) {
     priority: spec.priority ? { name: spec.priority } : undefined,
     duedate: spec.due != null ? day(spec.due) : undefined,
     fixVersions: spec.version ? [{ name: spec.version }] : undefined,
+    // The person who loaded the sample, not the app: the tickets read as a team's work.
+    reporter: accountId ? { accountId } : undefined,
   };
 
   // Try everything at once; if the create screen lacks a field, fall back to
@@ -141,7 +143,7 @@ async function createIssue(def, spec, keys, typeIds) {
   return r.body.key;
 }
 
-async function stepIssues(def) {
+async function stepIssues(def, accountId) {
   const state = (await getSampleState(def.id)) || {};
   const keys = { ...(state.issues || {}) };
 
@@ -150,7 +152,7 @@ async function stepIssues(def) {
 
   for (const spec of def.issues) {
     if (keys[spec.id]) continue; // already created in an earlier run
-    keys[spec.id] = await createIssue(def, spec, keys, typeIds);
+    keys[spec.id] = await createIssue(def, spec, keys, typeIds, accountId);
     await kvs.set(def.stateKey, { ...state, issues: keys }); // save progress as we go
   }
   return { issues: keys };
@@ -214,7 +216,7 @@ async function ensureBlocks(blocker, blocked) {
  * watched sample pages cleared. The
  * later steps then rewrite the status page and watch it again.
  */
-async function stepReset(def) {
+async function stepReset(def, accountId) {
   const state = await getSampleState(def.id);
   const keys = state?.issues || {};
   const sampleKeys = new Set(Object.values(keys));
@@ -236,6 +238,8 @@ async function stepReset(def) {
     const fields = { duedate: spec.due != null ? day(spec.due) : null, fixVersions: spec.version ? [{ name: spec.version }] : [] };
     const r = await jira(route`/rest/api/2/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields }) });
     if (r.ok) report.tickets++;
+    // Tickets from before the reporter was set: hand them to the person resetting. Best effort.
+    if (accountId) await jira(route`/rest/api/2/issue/${key}`, { method: 'PUT', body: JSON.stringify({ fields: { reporter: { accountId } } }) });
     const want = spec.status || 'To Do';
     const t = await jira(route`/rest/api/3/issue/${key}/transitions`);
     const now = (await jira(route`/rest/api/3/issue/${key}?fields=status`)).body?.fields?.status?.name;
@@ -362,11 +366,11 @@ export async function runSampleStep(step, accountId, sampleId) {
   const def = sampleOf(sampleId);
   switch (step) {
     case 'reset':
-      return stepReset(def);
+      return stepReset(def, accountId);
     case 'project':
       return stepProject(def, accountId);
     case 'issues':
-      return stepIssues(def);
+      return stepIssues(def, accountId);
     case 'workflow':
       return stepWorkflow(def);
     case 'confluence':
