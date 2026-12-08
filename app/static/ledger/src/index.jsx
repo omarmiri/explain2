@@ -338,9 +338,28 @@ async function waitForJob(jobId) {
   throw new Error('This took too long. Try again.');
 }
 
+/**
+ * What to change in the ticket by hand when Jira is the out-of-date side and
+ * explain2 has no one-click fix (status and blockers are a person's call).
+ */
+function manualJiraStep(c) {
+  const k = c.issueKey;
+  if (c.field === 'status') {
+    const to = { done: 'Done', 'in progress': 'In Progress', 'not started': 'To Do' }[c.value];
+    if (to) return `In ${k}, move it to ${to}.`;
+    if (c.value === 'on hold') return `In ${k}, put it on hold.`;
+  }
+  if (c.field === 'blocked') {
+    if (c.value === 'not blocked') return `In ${k}, remove the "is blocked by" link, or finish the ticket that blocks it.`;
+    return `In ${k}, add an "is blocked by" link to the ticket holding it up.`;
+  }
+  return `In ${k}, change it to match the page.`;
+}
+
 /** The three things a person can do about a statement that no longer matches Jira. */
 function MismatchActions({ p, c, siteUrl, onPages, onDone }) {
-  const [mode, setMode] = useState(null); // comment | jira
+  const [mode, setMode] = useState(null); // comment | jira | manual
+  const [stillWrong, setStillWrong] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -378,6 +397,50 @@ function MismatchActions({ p, c, siteUrl, onPages, onDone }) {
           </button>
           <span className="muted">The page text is not changed. Its author sees the comment.</span>
         </div>
+        {error && <p className="error">{error}</p>}
+      </div>
+    );
+  }
+
+  if (mode === 'manual') {
+    const checkAgain = async () => {
+      setBusy(true);
+      setError(null);
+      setStillWrong(false);
+      try {
+        const pages = await invoke('recheckPages');
+        const now = (pages || []).find((x) => x.pageId === p.pageId)?.claims?.find((x) => x.id === c.id);
+        if (now && now.check?.state === 'mismatch') {
+          setStillWrong(true);
+        } else {
+          setMode(null);
+          onDone?.('jira');
+        }
+        onPages(pages);
+      } catch (e) {
+        setError(e.message || String(e));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <div className="act-box">
+        <p className="act-box__q">{manualJiraStep(c)}</p>
+        <p className="muted">
+          explain2 leaves status and blockers to a person, because changing them is a decision about the work. Change it only if Jira really is wrong.
+        </p>
+        <div className="act-row">
+          <button className="btn btn--subtle" onClick={() => router.open(`${siteUrl}/browse/${c.issueKey}`)} disabled={busy}>
+            Open {c.issueKey} in a new tab
+          </button>
+          <button className="btn btn--primary" onClick={checkAgain} disabled={busy}>
+            {busy ? 'Checking…' : 'I changed it. Check again'}
+          </button>
+          <button className="link-btn" onClick={() => { setMode(null); setStillWrong(false); }} disabled={busy}>
+            Cancel
+          </button>
+        </div>
+        {stillWrong && <p className="error">Jira still says {c.check?.jira || 'something different'}. Change it in {c.issueKey}, then check again.</p>}
         {error && <p className="error">{error}</p>}
       </div>
     );
@@ -421,8 +484,8 @@ function MismatchActions({ p, c, siteUrl, onPages, onDone }) {
             Jira
           </button>
         ) : (
-          <button className="btn btn--subtle" onClick={() => router.navigate(`/browse/${c.issueKey}`)}>
-            Jira: open {c.issueKey}
+          <button className="btn btn--subtle" onClick={() => setMode('manual')}>
+            Jira
           </button>
         )}
         <button className="link-btn link-btn--quiet" onClick={() => run('ignoreClaim')} disabled={busy}>
