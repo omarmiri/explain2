@@ -217,6 +217,7 @@ function UpdateCard({ s, siteUrl, byId }) {
 function SampleCorner({ siteUrl, onLoaded }) {
   const [list, setList] = useState(null);
   const [open, setOpen] = useState(false);
+  const [confluence, setConfluence] = useState(true);
   const ref = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
@@ -233,12 +234,20 @@ function SampleCorner({ siteUrl, onLoaded }) {
         if (!l.some((x) => x.state?.loadedAt)) setOpen(true);
       })
       .catch(() => setList([]));
+    invoke('getSetup')
+      .then((x) => setConfluence(x?.confluence !== false))
+      .catch(() => {});
   }, []);
   if (!list?.length) return null;
   return (
     <details ref={ref} className="samples-corner" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Sample projects</summary>
       <div className="samples-pop">
+        {!confluence && (
+          <p className="samples-note">
+            Confluence isn't connected to explain2 on this site yet. The samples need it for their pages: open the installation link again and add Confluence.
+          </p>
+        )}
         {list.map((sample) => (
           <SampleRow key={sample.id} sample={sample} siteUrl={siteUrl} onLoaded={onLoaded} />
         ))}

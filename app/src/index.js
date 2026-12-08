@@ -11,7 +11,7 @@ import { getIssueRaw, explain2PageUrl, getSiteUrl } from './lib/context';
 import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
 import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey } from './lib/access';
-import { runSampleStep, getSampleState, getSamples } from './lib/sample';
+import { runSampleStep, getSampleState, getSamples, confluenceConnected } from './lib/sample';
 import { runEval, lastEval } from './lib/evalrun';
 import { pageIdFrom, jiraSays } from './lib/claims';
 import {
@@ -252,6 +252,8 @@ page.define('getLedger', async ({ context }) => {
 page.define('getSampleState', ({ payload }) => getSampleState(payload?.sample));
 
 page.define('getSamples', () => getSamples());
+
+page.define('getSetup', async () => ({ confluence: await confluenceConnected() }));
 
 page.define('getUsage', () => getUsage());
 

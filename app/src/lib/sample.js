@@ -41,6 +41,23 @@ export async function getSampleState(id) {
   return (await kvs.get(sampleOf(id).stateKey)) || null;
 }
 
+const NO_CONFLUENCE =
+  "explain2 isn't installed on this site's Confluence yet, so it can't create the sample pages. Open the installation link again, add Confluence, then press Load.";
+
+/**
+ * Whether explain2 can reach Confluence on this site. The app is installed on
+ * Jira first; Confluence is a separate, optional connection that a judge or
+ * new admin can easily miss.
+ */
+export async function confluenceConnected() {
+  try {
+    const res = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?limit=1`, { headers: json });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /** What the explain2 page needs to offer every sample. */
 export async function getSamples() {
   const out = [];
@@ -262,7 +279,8 @@ async function stepConfluence(def) {
   if (!keys?.[def.lead]) throw new Error('Create the Jira issues first.');
 
   // Confluence REST v2 (the v1 space endpoints are retired).
-  const existing = await confluence(route`/wiki/api/v2/spaces?keys=${SPACE_KEY}`);
+  const existing = await confluence(route`/wiki/api/v2/spaces?keys=${SPACE_KEY}`).catch(() => ({ ok: false }));
+  if (!existing.ok) throw new Error(NO_CONFLUENCE);
   let spaceId = existing.body?.results?.[0]?.id;
   if (!spaceId) {
     const created = await confluence(route`/wiki/api/v2/spaces`, {
