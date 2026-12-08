@@ -11,6 +11,7 @@ import { getIssueRaw, explain2PageUrl, getSiteUrl } from './lib/context';
 import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
 import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey } from './lib/access';
+import { linkIssueIds } from './lib/links';
 import { runSampleStep, getSampleState, getSamples, confluenceConnected } from './lib/sample';
 import { runEval, lastEval } from './lib/evalrun';
 import { pageIdFrom, jiraSays } from './lib/claims';
@@ -380,8 +381,14 @@ export async function translateWorker(event) {
 
 /* ═══ Triggers: keep the ledger honest ══════════════════════════════════════ */
 
-/** Re-checks every active statement about one issue (runs as the app; nothing is shown to anyone here). */
-async function recheckIssue(issueKeyOrId) {
+/**
+ * Re-checks every active statement about one issue (runs as the app; nothing is shown to anyone here).
+ * A blocker's change (done, reopened) changes whether the issues it blocks are
+ * blocked, and pages name the blocked issue, not the blocker: so those are
+ * re-checked too, one level deep.
+ */
+async function recheckIssue(issueKeyOrId, { followBlocked = true } = {}) {
+  if (!issueKeyOrId) return;
   let raw;
   try {
     raw = await getIssueRaw(issueKeyOrId);
@@ -391,6 +398,12 @@ async function recheckIssue(issueKeyOrId) {
     return;
   }
   await recheckPagesFor(raw.key);
+  if (followBlocked) {
+    const blocked = (raw.fields?.issuelinks || [])
+      .filter((l) => l.outwardIssue && /block/i.test(l.type?.outward || ''))
+      .map((l) => l.outwardIssue.key);
+    for (const key of blocked) await recheckIssue(key, { followBlocked: false });
+  }
   const statements = await statementsForIssue(raw.key);
   if (!statements.length) return;
   const anchors = computeAnchors(raw);
@@ -450,10 +463,12 @@ export async function issueUpdated(event) {
 
 /** Link created/deleted: a new or cleared blocker changes the facts of both issues. */
 export async function issueLinkChanged(event) {
-  const link = event.issueLink || {};
-  await recheckIssue(String(link.sourceIssueId || ''));
-  await recheckIssue(String(link.destinationIssueId || ''));
+  const ids = linkIssueIds(event);
+  if (!ids.length) console.warn(`issue link event without issue ids (${Object.keys(event || {}).join(', ')})`);
+  // Both ends: a deleted link leaves no trace on either issue to follow.
+  for (const id of ids) await recheckIssue(id, { followBlocked: false });
 }
+
 
 /* ═══ Rovo actions ══════════════════════════════════════════════════════════ */
 
