@@ -16,6 +16,27 @@ modules:
         function: page-resolver
       title: explain2
 
+  # ── Confluence: whether a page still matches Jira, on the page itself ───
+  confluence:contentBylineItem:
+    - key: muggle-page-byline
+      resource: confluence-ui
+      resolver:
+        function: confluence-resolver
+      title: explain2
+      tooltip: Check what this page says against Jira
+      viewportSize: medium
+      dynamicProperties:
+        function: byline-properties
+
+  # ── Confluence Apps menu: points to the explain2 page in Jira ────────────
+  confluence:globalPage:
+    - key: muggle-confluence-home
+      resource: confluence-ui
+      resolver:
+        function: confluence-resolver
+      title: explain2
+      route: explain2
+
   # ── Product triggers: re-check published updates when the facts change ───
   trigger:
     - key: muggle-issue-updated
@@ -163,6 +184,10 @@ modules:
     - key: daily-check
       handler: index.dailyCheck
       timeoutSeconds: 300
+    - key: confluence-resolver
+      handler: index.confluenceHandler
+    - key: byline-properties
+      handler: index.bylineProperties
     - key: rovo-translate
       handler: index.rovoTranslate
     - key: rovo-stale
@@ -176,6 +201,8 @@ resources:
     path: static/panel/build
   - key: ledger-ui
     path: static/ledger/build
+  - key: confluence-ui
+    path: static/confluence/build
 
 permissions:
   scopes:

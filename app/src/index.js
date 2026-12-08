@@ -10,16 +10,17 @@ import { translationToAdf, correctionToAdf, postComment } from './lib/publish';
 import { getIssueRaw, explain2PageUrl, getSiteUrl } from './lib/context';
 import { humanDates } from './lib/dates';
 import { assertBudget, getUsage } from './lib/usage';
-import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey } from './lib/access';
+import { browsableIssueIds, assertCanBrowse, canComment, isJiraAdmin, canBrowseKey, canReadPage } from './lib/access';
 import { linkIssueIds } from './lib/links';
 import { runSampleStep, getSampleState, getSamples, confluenceConnected } from './lib/sample';
 import { runEval, lastEval } from './lib/evalrun';
-import { pageIdFrom, jiraSays } from './lib/claims';
+import { pageIdFrom, jiraSays, readableQuote } from './lib/claims';
 import {
   prepareWatch,
   readAndCheckPage,
   recheckPage,
   watchedFor,
+  visiblePage,
   getWatched,
   allWatched,
   pageIdsForIssue,
@@ -358,6 +359,82 @@ page.define('runSampleStep', async ({ payload, context }) => {
 });
 
 export const pageHandler = page.getDefinitions();
+
+/* ═══ Confluence: explain2 on the page itself ═══════════════════════════════ */
+
+/**
+ * What explain2 knows about one Confluence page, for the person looking at it:
+ * nothing unless they can read the page, and only statements about tickets
+ * they can browse. The page id comes from where the module is shown, never
+ * from the payload.
+ */
+async function pageStatus(pageId, accountId) {
+  const explain2Page = (await explain2PageUrl()) || null;
+  if (!pageId) return { readable: false, explain2Page };
+  if (!(await canReadPage(accountId, pageId))) return { readable: false, explain2Page };
+  const record = await getWatched(pageId);
+  if (!record) return { readable: true, watched: false, explain2Page };
+  const view = await visiblePage(record, accountId);
+  const claims = (view?.claims || []).map((c) => ({
+    id: c.id,
+    issueKey: c.issueKey,
+    field: c.field,
+    quote: readableQuote(c.quote),
+    state: c.check?.state || 'unknown',
+    jira: c.check?.state === 'mismatch' ? jiraSays(c) : null,
+    dismissed: Boolean(c.dismissed),
+    flagged: Boolean(c.flag),
+  }));
+  return {
+    readable: true,
+    watched: true,
+    explain2Page,
+    checkedAt: record.checkedAt || null,
+    claims,
+    mismatches: claims.filter((c) => c.state === 'mismatch' && !c.dismissed).length,
+  };
+}
+
+const contentIdOf = (context) => String(context?.extension?.content?.id || '');
+
+const confluence = new Resolver();
+
+confluence.define('getPageStatus', ({ context }) => pageStatus(contentIdOf(context), context.accountId));
+
+confluence.define('getSiteUrl', () => getSiteUrl().catch(() => ''));
+
+/** "Watch this page" from the page itself: same path as pasting its link on the explain2 page. */
+confluence.define('watchThisPage', async ({ context }) => {
+  const pageId = contentIdOf(context);
+  if (!pageId) return { error: 'This only works on a Confluence page.' };
+  try {
+    const input = await prepareWatch(pageId, context.accountId);
+    return await startJob('watch', context.accountId, input);
+  } catch (e) {
+    if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
+    return { error: e.message || String(e) };
+  }
+});
+
+confluence.define('getJob', getJob);
+
+export const confluenceHandler = confluence.getDefinitions();
+
+/** The byline item's label: whether this page still matches Jira, at a glance. */
+export async function bylineProperties(payload, context) {
+  try {
+    const status = await pageStatus(String(payload?.extension?.content?.id || ''), context?.principal?.accountId);
+    if (!status.readable || !status.watched) return { title: 'explain2', tooltip: 'Check what this page says against Jira' };
+    if (status.mismatches) {
+      const n = status.mismatches;
+      return { title: `explain2 · ${n} no longer ${n === 1 ? 'matches' : 'match'} Jira`, tooltip: 'See which statements on this page Jira no longer supports' };
+    }
+    return { title: 'explain2 · matches Jira', tooltip: 'Every statement explain2 checks on this page still matches Jira' };
+  } catch (e) {
+    console.warn('byline properties failed', e.message);
+    return { title: 'explain2' };
+  }
+}
 
 /* ═══ Async worker ══════════════════════════════════════════════════════════ */
 

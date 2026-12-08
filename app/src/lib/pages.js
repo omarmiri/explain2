@@ -282,21 +282,27 @@ export async function watchedFor(accountId) {
   const pages = await allWatched();
   const out = [];
   for (const p of pages) {
-    if (!(await canReadPage(accountId, p.pageId))) continue;
-    const ids = Object.values(p.tickets || {}).map((t) => t.id);
-    const allowed = await browsableIssueIds(accountId, ids);
-    const visibleKeys = new Set(Object.entries(p.tickets || {}).filter(([, t]) => allowed.has(String(t.id))).map(([k]) => k));
-    out.push({
-      ...p,
-      issueKeys: p.issueKeys.filter((k) => visibleKeys.has(k)),
-      claims: (p.claims || [])
-        .filter((c) => visibleKeys.has(c.issueKey))
-        .map((c) => ({ ...c, dismissed: p.dismissed?.[c.id] || null, flag: p.flags?.[c.id] || null, fix: jiraFixFor(c) })),
-      history: undefined,
-      tickets: Object.fromEntries(Object.entries(p.tickets || {}).filter(([k]) => visibleKeys.has(k))),
-    });
+    const view = await visiblePage(p, accountId);
+    if (view) out.push(view);
   }
   return out.sort((a, b) => String(b.checkedAt).localeCompare(String(a.checkedAt)));
+}
+
+/** One watched page as this person may see it, or null if they can't read it. */
+export async function visiblePage(p, accountId) {
+  if (!(await canReadPage(accountId, p.pageId))) return null;
+  const ids = Object.values(p.tickets || {}).map((t) => t.id);
+  const allowed = await browsableIssueIds(accountId, ids);
+  const visibleKeys = new Set(Object.entries(p.tickets || {}).filter(([, t]) => allowed.has(String(t.id))).map(([k]) => k));
+  return {
+    ...p,
+    issueKeys: p.issueKeys.filter((k) => visibleKeys.has(k)),
+    claims: (p.claims || [])
+      .filter((c) => visibleKeys.has(c.issueKey))
+      .map((c) => ({ ...c, dismissed: p.dismissed?.[c.id] || null, flag: p.flags?.[c.id] || null, fix: jiraFixFor(c) })),
+    history: undefined,
+    tickets: Object.fromEntries(Object.entries(p.tickets || {}).filter(([k]) => visibleKeys.has(k))),
+  };
 }
 
 /* ── Telling the page's owner ─────────────────────────────────────────────── */

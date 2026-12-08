@@ -2,6 +2,7 @@
 node_modules/
 app/static/ledger/build/
 app/static/panel/build/
+app/static/confluence/build/
 
 # Forge CLI local state
 .forge/
