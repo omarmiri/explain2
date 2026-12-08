@@ -276,7 +276,7 @@ async function stepReset(def, accountId) {
 
 /* ── Step 4: Confluence space and pages ───────────────────────────────────── */
 
-async function stepConfluence(def) {
+async function stepConfluence(def, accountId) {
   const { spaceKey: SPACE_KEY, spaceName: SPACE_NAME } = def;
   const state = await getSampleState(def.id);
   const keys = state?.issues;
@@ -300,6 +300,7 @@ async function stepConfluence(def) {
     const found = await confluence(route`/wiki/api/v2/pages?space-id=${spaceId}&title=${p.title}`);
     if (found.body?.results?.length) {
       urls.push(found.body.results[0]._links?.webui);
+      await giveToLoader(found.body.results[0].id, accountId);
       continue;
     }
     const r = await confluence(route`/wiki/api/v2/pages`, {
@@ -308,14 +309,38 @@ async function stepConfluence(def) {
     });
     if (!r.ok) throw new Error(`Could not create page "${p.title}": ${errText(r)}`);
     urls.push(r.body?._links?.webui);
+    await giveToLoader(r.body?.id, accountId);
   }
   await kvs.set(def.stateKey, { ...state, spaceKey: SPACE_KEY, loadedAt: new Date().toISOString() });
   return { spaceKey: SPACE_KEY };
 }
 
+/**
+ * Makes the person who loaded the sample the page's owner, so the page reads
+ * as theirs and they are the one explain2 tells about mismatches. Pages are
+ * created as the app, and only an update can set the owner. Best effort.
+ */
+async function giveToLoader(pageId, accountId) {
+  if (!pageId || !accountId) return;
+  const cur = await confluence(route`/wiki/api/v2/pages/${pageId}?body-format=storage`);
+  if (!cur.ok || cur.body?.ownerId === accountId) return;
+  const r = await confluence(route`/wiki/api/v2/pages/${pageId}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      id: String(pageId),
+      status: 'current',
+      title: cur.body.title,
+      body: { representation: 'storage', value: cur.body.body?.storage?.value || '' },
+      version: { number: (cur.body.version?.number || 1) + 1, message: 'Owner: the person who loaded the sample' },
+      ownerId: accountId,
+    }),
+  });
+  if (!r.ok) console.warn(`sample page ${pageId}: owner not set (${errText(r)})`);
+}
+
 /* ── Step 5: a weekly status page for explain2 to watch ───────────────────── */
 
-async function stepStatusPage(def) {
+async function stepStatusPage(def, accountId) {
   const { spaceKey: SPACE_KEY, statusTitle: STATUS_TITLE } = def;
   const state = await getSampleState(def.id);
   const keys = state?.issues;
@@ -357,6 +382,7 @@ async function stepStatusPage(def) {
     if (!r.ok) throw new Error(`Could not create page "${STATUS_TITLE}": ${errText(r)}`);
     pageId = r.body?.id;
   }
+  await giveToLoader(pageId, accountId);
   await kvs.set(def.stateKey, { ...state, statusPageId: String(pageId) });
   return { statusPageId: String(pageId) };
 }
@@ -374,9 +400,9 @@ export async function runSampleStep(step, accountId, sampleId) {
     case 'workflow':
       return stepWorkflow(def);
     case 'confluence':
-      return stepConfluence(def);
+      return stepConfluence(def, accountId);
     case 'status':
-      return stepStatusPage(def);
+      return stepStatusPage(def, accountId);
     default:
       throw new Error(`Unknown step ${step}`);
   }

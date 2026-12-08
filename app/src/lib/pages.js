@@ -90,7 +90,8 @@ export async function fetchPage(pageId) {
     url: `${base}${p._links?.webui || ''}`,
     version: p.version?.number || 0,
     editedAt: p.version?.createdAt || null,
-    authorId: p.version?.authorId || p.authorId || null,
+    // The page's owner answers for it; the last editor is the fallback.
+    authorId: p.ownerId || p.version?.authorId || p.authorId || null,
     storage: p.body?.storage?.value || '',
   };
 }
