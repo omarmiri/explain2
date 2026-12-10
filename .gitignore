@@ -18,3 +18,11 @@ app/static/confluence/build/
 Thumbs.db
 .DS_Store
 app/.test-build/
+
+# Specification, submission write-up and demo media stay local: the repo is the code
+Muggle_Product_Specification.pdf
+submission-devpost.md
+demo-video-script.md
+media/
+*.mp4
+*.srt
